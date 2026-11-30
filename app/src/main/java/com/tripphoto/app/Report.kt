@@ -10,7 +10,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.pdf.PdfDocument
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -29,73 +28,86 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * A4 PDF 보고서.
- * - 여러 지점이면 1쪽: 전체 동선 지도 + 목록
- * - 지점마다 1쪽: 근경/원경 사진, 위치도, 위치·내용·촬영시각
+ * 보고서 이미지(JPG, A4 비율). 카톡에서 사진처럼 바로 보이고 인쇄해도 선명하게 고해상도로 만듦.
+ * - 여러 지점이면 첫 장: 그날 전체 동선 지도 + 목록
+ * - 지점마다 한 장: 제목·주소·메모, 근경/원경 사진, 위치도
  */
 object Report {
-    private const val W = 595 // A4 (pt)
+    private const val W = 595 // A4 (pt 기준 좌표)
     private const val H = 842
     private const val M = 36f
+    /** 출력 배율: 595x842 → 1785x2526 픽셀 (A4 약 216dpi) */
+    private const val SCALE = 3f
 
-    suspend fun create(context: Context, records: List<Record>): File = withContext(Dispatchers.IO) {
-        val doc = PdfDocument()
+    suspend fun create(context: Context, records: List<Record>): List<File> = withContext(Dispatchers.IO) {
         val day = records.firstOrNull()?.day ?: ""
-        var pageNo = 1
         val total = records.size + if (records.size > 1) 1 else 0
+        val dir = File(context.cacheDir, "reports").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }   // 지난번 만든 이미지 정리
+        val stamp = SimpleDateFormat("HHmmss", Locale.KOREA).format(Date())
+        val files = mutableListOf<File>()
+        var pageNo = 1
+
+        fun page(name: String, draw: (Canvas) -> Unit) {
+            val bmp = Bitmap.createBitmap((W * SCALE).toInt(), (H * SCALE).toInt(), Bitmap.Config.ARGB_8888)
+            val c = Canvas(bmp)
+            c.drawColor(Color.WHITE)
+            c.scale(SCALE, SCALE)
+            draw(c)
+            val f = File(dir, name)
+            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            bmp.recycle()
+            files += f
+        }
 
         if (records.size > 1) {
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(W, H, pageNo).create())
-            drawSummary(page.canvas, records, day, pageNo, total)
-            doc.finishPage(page)
+            val n = pageNo
+            page("출장보고_${day}_${stamp}_%02d.jpg".format(n)) { drawSummary(it, records, day, n, total) }
             pageNo++
         }
         records.forEachIndexed { i, r ->
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(W, H, pageNo).create())
-            drawRecord(page.canvas, r, if (records.size > 1) i + 1 else null, pageNo, total)
-            doc.finishPage(page)
+            val n = pageNo
+            val name = if (records.size == 1) "출장사진_${day}_${r.timeText.replace(":", "")}.jpg"
+            else "출장보고_${day}_${stamp}_%02d.jpg".format(n)
+            page(name) { drawRecord(it, r, if (records.size > 1) i + 1 else null, n, total) }
             pageNo++
         }
-
-        val dir = File(context.cacheDir, "reports").apply { mkdirs() }
-        val stamp = SimpleDateFormat("HHmmss", Locale.KOREA).format(Date())
-        val name = if (records.size == 1) "출장사진_${day}_${records[0].timeText.replace(":", "")}.pdf"
-        else "출장보고서_${day}_$stamp.pdf"
-        val file = File(dir, name)
-        file.outputStream().use { doc.writeTo(it) }
-        doc.close()
-        file
+        files
     }
 
-    /** 휴대폰 '다운로드/출장사진' 폴더에도 저장 (USB로 PC에 옮길 때 찾기 쉽게) */
-    fun saveToDownloads(context: Context, file: File): Boolean {
+    /** 갤러리 '출장사진' 폴더에도 저장 */
+    fun saveToGallery(context: Context, files: List<File>): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
         return try {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, file.name)
-                put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/출장사진")
+            files.forEach { file ->
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/출장사진")
+                }
+                val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: return false
+                context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
             }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
-            context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
             true
         } catch (e: Exception) {
             false
         }
     }
 
-    /** 카카오톡·메일·Quick Share 등으로 보내기 */
-    fun share(context: Context, file: File) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    /** 카카오톡·메일·Quick Share 등으로 여러 장을 한 번에 보내기 */
+    fun share(context: Context, files: List<File>) {
+        val uris = ArrayList(files.map { FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", it) })
+        val intent = if (uris.size == 1) Intent(Intent.ACTION_SEND).apply {
+            type = "image/jpeg"
+            putExtra(Intent.EXTRA_STREAM, uris[0])
+        } else Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+            type = "image/jpeg"
+            putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
         }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         context.startActivity(Intent.createChooser(intent, "보고서 보내기"))
     }
-
     // ---------- 그리기 ----------
 
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -140,7 +152,7 @@ object Report {
         // 위치도
         val mapH = maxOf(160f, minOf(320f, H - 40f - y))
         val mapRect = RectF(M, y, W - M, y + mapH)
-        val map = if (r.hasLocation) staticMap(listOf(r), 1000, (1000 * mapH / (W - 2 * M)).toInt()) else null
+        val map = if (r.hasLocation) staticMap(listOf(r), 1600, (1600 * mapH / (W - 2 * M)).toInt()) else null
         c.save(); c.clipPath(rounded(mapRect))
         if (map != null) drawFit(c, map, mapRect, crop = true)
         else placeholder(c, mapRect, if (r.hasLocation) "위치도 (네이버 지도 키 설정 후 표시)\n${coordText(r.lat, r.lng)}" else "위치 정보 없음")
@@ -158,7 +170,7 @@ object Report {
 
         val mapH = 330f
         val rect = RectF(M, y, W - M, y + mapH)
-        val map = staticMap(records.filter { it.hasLocation }, 1000, (1000 * mapH / (W - 2 * M)).toInt())
+        val map = staticMap(records.filter { it.hasLocation }, 1600, (1600 * mapH / (W - 2 * M)).toInt())
         if (map != null) drawFit(c, map, rect, crop = true) else placeholder(c, rect, "동선 지도 (네이버 지도 키 설정 후 표시)")
         c.drawRect(rect, linePaint)
         y += mapH + 18
@@ -204,7 +216,7 @@ object Report {
     }
 
     private fun photo(c: Canvas, path: String?, rect: RectF, label: String) {
-        val bmp = path?.let { loadBitmap(it, 900) }
+        val bmp = path?.let { loadBitmap(it, 1400) }
         c.save(); c.clipPath(rounded(rect))
         if (bmp != null) {
             drawFit(c, bmp, rect, crop = false)

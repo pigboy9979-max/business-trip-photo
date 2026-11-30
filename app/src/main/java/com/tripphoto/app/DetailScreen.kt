@@ -100,13 +100,13 @@ fun DetailScreen(
                         scope.launch {
                             try {
                                 val f = Report.create(context, listOf(record))
-                                Report.saveToDownloads(context, f)
+                                Report.saveToGallery(context, f)
                                 Report.share(context, f)
                             } catch (e: Exception) {
-                                Toast.makeText(context, "PDF 생성 실패: ${e.message}", Toast.LENGTH_LONG).show()
+                                Toast.makeText(context, "이미지 생성 실패: ${e.message}", Toast.LENGTH_LONG).show()
                             }
                         }
-                    }) { Icon(Icons.Default.Share, "PDF 보내기") }
+                    }) { Icon(Icons.Default.Share, "이미지로 공유") }
                     IconButton({ confirmDelete = true }) { Icon(Icons.Default.Delete, "삭제") }
                 }
             )

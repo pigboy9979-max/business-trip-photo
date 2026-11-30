@@ -74,12 +74,12 @@ fun HomeScreen(
                             making = true
                             scope.launch {
                                 try {
-                                    val file = Report.create(context, dayRecords)
-                                    if (Report.saveToDownloads(context, file))
-                                        Toast.makeText(context, "다운로드/출장사진 폴더에 저장됨", Toast.LENGTH_SHORT).show()
-                                    Report.share(context, file)
+                                    val files = Report.create(context, dayRecords)
+                                    if (Report.saveToGallery(context, files))
+                                        Toast.makeText(context, "갤러리 '출장사진' 폴더에 ${files.size}장 저장됨", Toast.LENGTH_SHORT).show()
+                                    Report.share(context, files)
                                 } catch (e: Exception) {
-                                    Toast.makeText(context, "보고서 생성 실패: ${e.message}", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(context, "이미지 생성 실패: ${e.message}", Toast.LENGTH_LONG).show()
                                 } finally {
                                     making = false
                                 }
@@ -88,7 +88,7 @@ fun HomeScreen(
                     ) {
                         Icon(Icons.Default.Share, null)
                         Spacer(Modifier.width(4.dp))
-                        Text(if (making) "만드는 중…" else "보고서 PDF")
+                        Text(if (making) "만드는 중…" else "이미지로 공유")
                     }
                 }
             )
