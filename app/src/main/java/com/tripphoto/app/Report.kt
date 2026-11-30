@@ -99,13 +99,14 @@ object Report {
     // ---------- 그리기 ----------
 
     private val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 18f; typeface = Typeface.DEFAULT_BOLD; color = Color.BLACK
+        textSize = 18f; typeface = Typeface.DEFAULT_BOLD; color = Color.rgb(0x22, 0x39, 0x5A)
     }
+    private val accentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(0xC8, 0x55, 0x3D) }
     private val labelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 11f; typeface = Typeface.DEFAULT_BOLD; color = Color.DKGRAY
     }
     private val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f; color = Color.BLACK }
-    private val smallBodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f; color = Color.DKGRAY }
+    private val smallBodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 10.5f; color = Color.rgb(0x6B, 0x76, 0x84) }
     private val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 8f; color = Color.GRAY }
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(200, 200, 200); style = Paint.Style.STROKE; strokeWidth = 0.8f }
     private val fillPaint = Paint().apply { color = Color.rgb(240, 240, 240) }
@@ -120,7 +121,8 @@ object Report {
         // 상단 제목: 내용(제목) + 위치(도로명·지번 주소)
         val title = (number?.let { "$it. " } ?: "") + r.note.ifBlank { "(내용 없음)" }
         y += text(c, title, M, y, W - 2 * M, titlePaint, maxLines = 2) + 4
-        y += text(c, r.address.ifBlank { "위치 미상" }, M, y, W - 2 * M, smallBodyPaint, maxLines = 3) + 8
+        c.drawCircle(M + 3f, y + 7.5f, 2.6f, accentPaint)
+        y += text(c, r.address.ifBlank { "위치 미상" }, M + 10, y, W - 2 * M - 10, smallBodyPaint, maxLines = 3) + 8
         // 상세 메모
         if (r.detail.isNotBlank()) {
             y += text(c, r.detail, M, y, W - 2 * M, bodyPaint, maxLines = 6) + 8

@@ -29,9 +29,9 @@ data class Arrow(val x1: Float, val y1: Float, val x2: Float, val y2: Float) {
 object WorkItems {
     val groups: List<Pair<String, List<String>>> = listOf(
         "노면" to listOf("포트홀 보수", "노면 정비", "차선 도색"),
-        "배수" to listOf("물고임 해소", "빗물받이 청소"),
         "시설물" to listOf("볼라드 보수", "펜스 보수", "반사경 보수"),
-        "환경·안전" to listOf("제초", "위험수목 제거", "낙하물 제거"),
+        "환경안전" to listOf("제초", "위험수목 제거", "낙하물 제거"),
+        "배수" to listOf("물고임 해소", "빗물받이 청소"),
     )
     val all: List<String> = groups.flatMap { it.second }
 

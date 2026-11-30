@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 fun HomeScreen(
     records: List<Record>,
     onCamera: () -> Unit,
+    onGallery: () -> Unit,
     onOpen: (String) -> Unit,
 ) {
     val context = LocalContext.current
@@ -93,11 +94,22 @@ fun HomeScreen(
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onCamera,
-                icon = { Icon(Icons.Default.Add, null) },
-                text = { Text("촬영") }
-            )
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ExtendedFloatingActionButton(
+                    onClick = onGallery,
+                    containerColor = Color.White,
+                    contentColor = AppColors.Navy,
+                    icon = { Icon(Icons.Default.Add, null) },
+                    text = { Text("갤러리에서 가져오기") }
+                )
+                ExtendedFloatingActionButton(
+                    onClick = onCamera,
+                    containerColor = AppColors.Navy,
+                    contentColor = Color.White,
+                    icon = { Icon(Icons.Default.Add, null) },
+                    text = { Text("촬영") }
+                )
+            }
         }
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {

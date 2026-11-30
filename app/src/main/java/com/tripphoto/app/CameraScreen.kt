@@ -151,7 +151,8 @@ fun CameraScreen(
             nearPath = current.near.path,
             farPath = current.far?.path,
             initialAddress = address,
-            coord = coordText(current.location?.latitude, current.location?.longitude),
+            initialLat = current.location?.latitude,
+            initialLng = current.location?.longitude,
             showContinue = true,
             onCancel = {
                 current.near.delete(); current.far?.delete(); shot = null
@@ -160,9 +161,9 @@ fun CameraScreen(
                 val r = Record(
                     id = UUID.randomUUID().toString(),
                     time = current.time,
-                    lat = current.location?.latitude,
-                    lng = current.location?.longitude,
-                    accuracy = current.location?.accuracy,
+                    lat = m.lat,
+                    lng = m.lng,
+                    accuracy = if (m.lat == current.location?.latitude) current.location?.accuracy else null,
                     address = m.address,
                     note = m.title,
                     nearPath = current.near.path,

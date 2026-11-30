@@ -41,6 +41,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
@@ -65,7 +67,6 @@ fun DetailScreen(
             nearPath = record.nearPath,
             farPath = record.farPath,
             initialAddress = record.address,
-            coord = coordText(record.lat, record.lng),
             showContinue = false,
             initial = record,
             onCancel = { editing = false },
@@ -76,6 +77,8 @@ fun DetailScreen(
                 repo.upsert(
                     record.copy(
                         address = m.address, note = m.title, tags = m.tags, customTag = m.customTag,
+                        lat = m.lat, lng = m.lng,
+                        accuracy = if (m.lat == record.lat && m.lng == record.lng) record.accuracy else null,
                         detail = m.detail, nearArrows = m.nearArrows, farArrows = m.farArrows,
                         nearMarked = m.nearMarked, farMarked = m.farMarked,
                     )
@@ -111,20 +114,20 @@ fun DetailScreen(
     ) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(12.dp)) {
             // 상단 제목: 내용(제목) + 위치(도로명·지번 주소)
+            // 글자 3단계: 제목(크게 굵게) / 주소(보통, 회색, 점) / 메모(보통)
             Text(
                 record.note.ifBlank { "(내용 없음)" },
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
+                fontSize = 21.sp, fontWeight = FontWeight.Bold, color = AppColors.Navy,
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                record.address.ifBlank { "위치 미상" },
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.DarkGray,
-            )
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AccentDot()
+                Spacer(Modifier.width(6.dp))
+                Text(record.address.ifBlank { "위치 미상" }, fontSize = 14.sp, color = AppColors.SubText)
+            }
             if (record.detail.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text(record.detail, style = MaterialTheme.typography.bodyMedium)
+                Text(record.detail, fontSize = 15.sp, color = Color(0xFF1F2933))
             }
             Spacer(Modifier.height(12.dp))
             Row {

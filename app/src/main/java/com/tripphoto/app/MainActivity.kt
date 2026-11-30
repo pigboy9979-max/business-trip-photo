@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val repo = RecordRepository.get(this)
         setContent {
-            MaterialTheme {
+            AppTheme {
                 Surface {
                     App(repo)
                     UpdateChecker()
@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
 private sealed interface Screen {
     data object Home : Screen
     data object Camera : Screen
+    data object Gallery : Screen
     data class Detail(val id: String) : Screen
 }
 
@@ -76,7 +77,13 @@ private fun App(repo: RecordRepository) {
         Screen.Home -> HomeScreen(
             records = records,
             onCamera = { screen = Screen.Camera },
+            onGallery = { screen = Screen.Gallery },
             onOpen = { screen = Screen.Detail(it) },
+        )
+        Screen.Gallery -> GalleryImport(
+            repo = repo,
+            onBack = { screen = Screen.Home },
+            onOpenRecord = { screen = Screen.Detail(it) },
         )
         Screen.Camera -> {
             // permissionTick 을 읽어 권한 허용 직후 화면이 다시 그려지도록 함
