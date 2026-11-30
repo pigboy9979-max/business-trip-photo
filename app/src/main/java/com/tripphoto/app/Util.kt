@@ -69,17 +69,82 @@ fun rememberLocation(): State<Location?> {
     return state
 }
 
-/** 좌표 → 한국어 주소. 실패하면 빈 문자열. */
-@Suppress("DEPRECATION")
+/**
+ * 좌표 → 한국어 주소. "도로명 주소\n지번 주소" 두 줄로 돌려줌(있는 것만). 실패하면 빈 문자열.
+ * 네이버 키가 있으면 네이버 역지오코딩(도로명·지번 모두 제공), 없거나 실패하면 휴대폰 기본 지오코더 사용.
+ */
 suspend fun reverseGeocode(context: Context, lat: Double, lng: Double): String =
     withContext(Dispatchers.IO) {
-        try {
-            val list = Geocoder(context, Locale.KOREA).getFromLocation(lat, lng, 1)
-            list?.firstOrNull()?.getAddressLine(0)?.removePrefix("대한민국 ")?.trim() ?: ""
-        } catch (e: Exception) {
-            ""
-        }
+        naverReverseGeocode(lat, lng).ifBlank { androidReverseGeocode(context, lat, lng) }
     }
+
+private fun naverReverseGeocode(lat: Double, lng: Double): String {
+    val id = BuildConfig.NAVER_CLIENT_ID
+    val secret = BuildConfig.NAVER_CLIENT_SECRET
+    if (id.isBlank() || secret.isBlank()) return ""
+    return try {
+        val url = java.net.URL(
+            "https://maps.apigw.ntruss.com/map-reversegeocode/v2/gc" +
+                "?coords=$lng,$lat&orders=roadaddr,addr&output=json"
+        )
+        val conn = url.openConnection() as java.net.HttpURLConnection
+        conn.setRequestProperty("x-ncp-apigw-api-key-id", id)
+        conn.setRequestProperty("x-ncp-apigw-api-key", secret)
+        conn.connectTimeout = 6000; conn.readTimeout = 6000
+        if (conn.responseCode != 200) return ""
+        val json = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val results = json.optJSONArray("results") ?: return ""
+        var road = ""; var jibun = ""
+        for (i in 0 until results.length()) {
+            val r = results.getJSONObject(i)
+            when (r.optString("name")) {
+                "roadaddr" -> road = naverRoadAddress(r)
+                "addr" -> jibun = naverJibunAddress(r)
+            }
+        }
+        listOf(road, jibun).filter { it.isNotBlank() }.joinToString("\n")
+    } catch (e: Exception) {
+        ""
+    }
+}
+
+private fun naverArea(r: org.json.JSONObject): String {
+    val region = r.optJSONObject("region") ?: return ""
+    return (1..4).mapNotNull { region.optJSONObject("area$it")?.optString("name") }
+        .filter { it.isNotBlank() }.joinToString(" ")
+}
+
+private fun naverRoadAddress(r: org.json.JSONObject): String {
+    val land = r.optJSONObject("land") ?: return ""
+    val areaNames = r.optJSONObject("region")?.let { region ->
+        (1..2).mapNotNull { region.optJSONObject("area$it")?.optString("name") }.filter { it.isNotBlank() }
+    } ?: emptyList()
+    val num = listOf(land.optString("number1"), land.optString("number2")).filter { it.isNotBlank() }.joinToString("-")
+    val building = land.optJSONObject("addition0")?.optString("value").orEmpty()
+    val base = (areaNames + land.optString("name") + num).filter { it.isNotBlank() }.joinToString(" ")
+    return if (building.isNotBlank()) "$base ($building)" else base
+}
+
+private fun naverJibunAddress(r: org.json.JSONObject): String {
+    val land = r.optJSONObject("land") ?: return ""
+    val num = listOf(land.optString("number1"), land.optString("number2")).filter { it.isNotBlank() }.joinToString("-")
+    val san = if (land.optString("type") == "2") "산 " else ""
+    return listOf(naverArea(r), san + num).filter { it.isNotBlank() }.joinToString(" ")
+}
+
+/** 휴대폰 기본 지오코더: 여러 결과 중 도로명·지번을 하나씩 골라 냄 */
+@Suppress("DEPRECATION")
+private fun androidReverseGeocode(context: Context, lat: Double, lng: Double): String = try {
+    val lines = Geocoder(context, Locale.KOREA).getFromLocation(lat, lng, 5).orEmpty()
+        .mapNotNull { it.getAddressLine(0)?.removePrefix("대한민국 ")?.trim() }
+        .filter { it.isNotBlank() }.distinct()
+    val roadRe = Regex("""(로|길)\s*\d""")
+    val road = lines.firstOrNull { roadRe.containsMatchIn(it) }
+    val jibun = lines.firstOrNull { !roadRe.containsMatchIn(it) }
+    listOfNotNull(road, jibun).ifEmpty { lines.take(1) }.joinToString("\n")
+} catch (e: Exception) {
+    ""
+}
 
 fun coordText(lat: Double?, lng: Double?): String =
     if (lat == null || lng == null) "위치 정보 없음"

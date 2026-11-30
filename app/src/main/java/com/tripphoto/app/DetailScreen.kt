@@ -79,7 +79,7 @@ fun DetailScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(record.dateTimeText) },
+                title = { },
                 navigationIcon = { IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "뒤로") } },
                 actions = {
                     IconButton({ editing = true }) { Icon(Icons.Default.Edit, "메모 수정") }
@@ -100,6 +100,19 @@ fun DetailScreen(
         }
     ) { pad ->
         Column(Modifier.padding(pad).verticalScroll(rememberScrollState()).padding(12.dp)) {
+            // 상단 제목: 내용(제목) + 위치(도로명·지번 주소)
+            Text(
+                record.note.ifBlank { "(내용 없음)" },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                record.address.ifBlank { "위치 미상" },
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.DarkGray,
+            )
+            Spacer(Modifier.height(12.dp))
             Row {
                 Column(Modifier.weight(1f)) {
                     Text("근경", style = MaterialTheme.typography.labelMedium)
@@ -119,12 +132,7 @@ fun DetailScreen(
             }
             Spacer(Modifier.height(12.dp))
             Text("위치도", style = MaterialTheme.typography.labelMedium)
-            NaverMapBox(listOf(record), Modifier.fillMaxWidth().height(220.dp), showPath = false)
-            Spacer(Modifier.height(12.dp))
-            InfoRow("위치", record.address.ifBlank { "-" })
-            InfoRow("좌표", coordText(record.lat, record.lng) + (record.accuracy?.let { " (±${it.toInt()}m)" } ?: ""))
-            InfoRow("촬영", record.dateTimeText)
-            InfoRow("내용", record.note.ifBlank { "-" })
+            NaverMapBox(listOf(record), Modifier.fillMaxWidth().height(260.dp), showPath = false)
         }
     }
 
@@ -146,13 +154,5 @@ fun DetailScreen(
                 PhotoImage(path, Modifier.fillMaxSize(), maxDim = 2400, contentScale = ContentScale.Fit)
             }
         }
-    }
-}
-
-@Composable
-private fun InfoRow(label: String, value: String) {
-    Row(Modifier.padding(vertical = 6.dp)) {
-        Text(label, Modifier.width(48.dp), fontWeight = FontWeight.Bold, color = Color.DarkGray)
-        Text(value, Modifier.weight(1f))
     }
 }

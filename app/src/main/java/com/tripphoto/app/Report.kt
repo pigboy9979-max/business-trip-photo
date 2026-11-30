@@ -116,34 +116,27 @@ object Report {
 
     private fun drawRecord(c: Canvas, r: Record, number: Int?, pageNo: Int, total: Int) {
         var y = M + 6
-        val title = (number?.let { "$it. " } ?: "") + (r.address.ifBlank { "위치 미상" })
-        y += text(c, title, M, y, W - 2 * M, titlePaint) + 4
-        c.drawText(r.dateTimeText, M, y + 9, smallPaint)
-        y += 18
+        // 상단 제목: 내용(제목) + 위치(도로명·지번 주소)
+        val title = (number?.let { "$it. " } ?: "") + r.note.ifBlank { "(내용 없음)" }
+        y += text(c, title, M, y, W - 2 * M, titlePaint, maxLines = 2) + 4
+        y += text(c, r.address.ifBlank { "위치 미상" }, M, y, W - 2 * M, bodyPaint, maxLines = 3) + 12
 
         // 근경 / 원경
         val gap = 10f
         val photoW = (W - 2 * M - gap) / 2
-        val photoH = 250f
+        val photoH = 290f
         photo(c, r.nearPath, RectF(M, y, M + photoW, y + photoH), "근경")
         photo(c, r.farPath, RectF(M + photoW + gap, y, W - M, y + photoH), "원경")
         y += photoH + 14
 
         // 위치도
-        val mapH = 230f
+        val mapH = minOf(320f, H - 40f - y)
         val mapRect = RectF(M, y, W - M, y + mapH)
         val map = if (r.hasLocation) staticMap(listOf(r), 1000, (1000 * mapH / (W - 2 * M)).toInt()) else null
         if (map != null) drawFit(c, map, mapRect, crop = true)
         else placeholder(c, mapRect, if (r.hasLocation) "위치도 (네이버 지도 키 설정 후 표시)\n${coordText(r.lat, r.lng)}" else "위치 정보 없음")
         c.drawRect(mapRect, linePaint)
         c.drawText("위치도", M + 4, y + 12, labelPaint)
-        y += mapH + 14
-
-        // 위치 + 내용
-        y += field(c, "위치", r.address.ifBlank { "-" }, y)
-        y += field(c, "좌표", coordText(r.lat, r.lng) + (r.accuracy?.let { "  (오차 ±${it.toInt()}m)" } ?: ""), y)
-        y += field(c, "촬영", r.dateTimeText, y)
-        field(c, "내용", r.note.ifBlank { "-" }, y)
         footer(c, pageNo, total)
     }
 
