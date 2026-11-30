@@ -226,7 +226,7 @@ object Report {
         val sb = StringBuilder("https://maps.apigw.ntruss.com/map-static/v2/raster?w=$pw&h=$ph&scale=2&format=png&lang=ko")
         if (records.size == 1) {
             val r = records[0]
-            sb.append("&center=${r.lng},${r.lat}&level=16")
+            sb.append("&center=${r.lng},${r.lat}&level=15")
             sb.append("&markers=").append(enc("type:d|size:mid|color:red|pos:${r.lng} ${r.lat}"))
         } else {
             records.forEachIndexed { i, r ->

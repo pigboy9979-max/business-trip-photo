@@ -143,7 +143,7 @@ fun NaverMapBox(
             overlays += path
         }
         when {
-            points.size == 1 -> map.moveCamera(CameraUpdate.scrollAndZoomTo(points[0], 16.0))
+            points.size == 1 -> map.moveCamera(CameraUpdate.scrollAndZoomTo(points[0], 14.5))
             points.size > 1 -> map.moveCamera(CameraUpdate.fitBounds(LatLngBounds.from(points), 120))
         }
     }
