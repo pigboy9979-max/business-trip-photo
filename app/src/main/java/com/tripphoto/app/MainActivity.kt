@@ -36,7 +36,10 @@ class MainActivity : ComponentActivity() {
         val repo = RecordRepository.get(this)
         setContent {
             MaterialTheme {
-                Surface { App(repo) }
+                Surface {
+                    App(repo)
+                    UpdateChecker()
+                }
             }
         }
     }
