@@ -46,6 +46,7 @@ import com.naver.maps.geometry.LatLngBounds
 import com.naver.maps.map.CameraUpdate
 import com.naver.maps.map.MapView
 import com.naver.maps.map.NaverMap
+import com.naver.maps.map.NaverMapSdk
 import com.naver.maps.map.overlay.Marker
 import com.naver.maps.map.overlay.Overlay
 import com.naver.maps.map.overlay.PathOverlay
@@ -105,7 +106,19 @@ fun NaverMapBox(
             mapView.onDestroy()
         }
     }
-    LaunchedEffect(Unit) { mapView.getMapAsync { naverMap = it } }
+    // 지도 인증 실패 시 원인을 화면에 표시 (키·패키지 이름 문제 확인용)
+    var authError by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) {
+        val sdk = NaverMapSdk.getInstance(context)
+        sdk.setOnAuthFailedListener { e ->
+            authError = "지도 인증 실패 (${e.errorCode})\n${e.message ?: ""}"
+        }
+        onDispose { sdk.setOnAuthFailedListener(null) }
+    }
+    LaunchedEffect(Unit) {
+        if (BuildConfig.NAVER_CLIENT_ID.isBlank()) authError = "지도 키가 앱에 들어 있지 않습니다"
+        mapView.getMapAsync { naverMap = it }
+    }
 
     LaunchedEffect(naverMap, records, showPath) {
         val map = naverMap ?: return@LaunchedEffect
@@ -137,7 +150,14 @@ fun NaverMapBox(
 
     Box(modifier) {
         AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
-        if (records.none { it.hasLocation }) {
+        authError?.let {
+            Text(
+                it,
+                Modifier.align(Alignment.Center).background(Color(0xEEFFFFFF)).padding(8.dp),
+                color = Color.Red,
+            )
+        }
+        if (authError == null && records.none { it.hasLocation }) {
             Text(
                 "위치 정보가 있는 사진이 없습니다",
                 Modifier.align(Alignment.Center).background(Color(0xCCFFFFFF)).padding(8.dp)

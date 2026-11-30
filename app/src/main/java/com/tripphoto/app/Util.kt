@@ -70,7 +70,7 @@ fun rememberLocation(): State<Location?> {
 }
 
 /**
- * 좌표 → 한국어 주소. "도로명 주소\n지번 주소" 두 줄로 돌려줌(있는 것만). 실패하면 빈 문자열.
+ * 좌표 → 한국어 주소 한 줄. 예) "파주시 경의로 1180 (와동동 1415)". 실패하면 빈 문자열.
  * 네이버 키가 있으면 네이버 역지오코딩(도로명·지번 모두 제공), 없거나 실패하면 휴대폰 기본 지오코더 사용.
  */
 suspend fun reverseGeocode(context: Context, lat: Double, lng: Double): String =
@@ -94,54 +94,65 @@ private fun naverReverseGeocode(lat: Double, lng: Double): String {
         if (conn.responseCode != 200) return ""
         val json = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         val results = json.optJSONArray("results") ?: return ""
-        var road = ""; var jibun = ""
+        var road: org.json.JSONObject? = null; var jibun: org.json.JSONObject? = null
         for (i in 0 until results.length()) {
             val r = results.getJSONObject(i)
             when (r.optString("name")) {
-                "roadaddr" -> road = naverRoadAddress(r)
-                "addr" -> jibun = naverJibunAddress(r)
+                "roadaddr" -> road = r
+                "addr" -> jibun = r
             }
         }
-        listOf(road, jibun).filter { it.isNotBlank() }.joinToString("\n")
+        val base = road ?: jibun ?: return ""
+        val city = naverAreaName(base, 2)
+        val roadPart = road?.let { r ->
+            r.optJSONObject("land")?.let { land -> "${land.optString("name")} ${landNumber(land)}".trim() }
+        }.orEmpty()
+        val jibunPart = jibun?.let { r ->
+            val dong = listOf(naverAreaName(r, 3), naverAreaName(r, 4)).filter { it.isNotBlank() }.joinToString(" ")
+            val land = r.optJSONObject("land")
+            val san = if (land?.optString("type") == "2") "산 " else ""
+            listOf(dong, san + (land?.let { landNumber(it) } ?: "")).filter { it.isNotBlank() }.joinToString(" ")
+        }.orEmpty()
+        formatAddress(city, roadPart, jibunPart)
     } catch (e: Exception) {
         ""
     }
 }
 
-private fun naverArea(r: org.json.JSONObject): String {
-    val region = r.optJSONObject("region") ?: return ""
-    return (1..4).mapNotNull { region.optJSONObject("area$it")?.optString("name") }
-        .filter { it.isNotBlank() }.joinToString(" ")
-}
+private fun naverAreaName(r: org.json.JSONObject, n: Int): String =
+    r.optJSONObject("region")?.optJSONObject("area$n")?.optString("name").orEmpty().trim()
 
-private fun naverRoadAddress(r: org.json.JSONObject): String {
-    val land = r.optJSONObject("land") ?: return ""
-    val areaNames = r.optJSONObject("region")?.let { region ->
-        (1..2).mapNotNull { region.optJSONObject("area$it")?.optString("name") }.filter { it.isNotBlank() }
-    } ?: emptyList()
-    val num = listOf(land.optString("number1"), land.optString("number2")).filter { it.isNotBlank() }.joinToString("-")
-    val building = land.optJSONObject("addition0")?.optString("value").orEmpty()
-    val base = (areaNames + land.optString("name") + num).filter { it.isNotBlank() }.joinToString(" ")
-    return if (building.isNotBlank()) "$base ($building)" else base
-}
+private fun landNumber(land: org.json.JSONObject): String =
+    listOf(land.optString("number1"), land.optString("number2")).filter { it.isNotBlank() }.joinToString("-")
 
-private fun naverJibunAddress(r: org.json.JSONObject): String {
-    val land = r.optJSONObject("land") ?: return ""
-    val num = listOf(land.optString("number1"), land.optString("number2")).filter { it.isNotBlank() }.joinToString("-")
-    val san = if (land.optString("type") == "2") "산 " else ""
-    return listOf(naverArea(r), san + num).filter { it.isNotBlank() }.joinToString(" ")
-}
+/** 예) 파주시 경의로 1180 (와동동 1415) — 도로명이 없으면 "파주시 와동동 1415" */
+private fun formatAddress(city: String, road: String, jibun: String): String = when {
+    road.isNotBlank() && jibun.isNotBlank() -> "$city $road ($jibun)"
+    road.isNotBlank() -> "$city $road"
+    else -> "$city $jibun"
+}.trim()
 
-/** 휴대폰 기본 지오코더: 여러 결과 중 도로명·지번을 하나씩 골라 냄 */
+/** 휴대폰 기본 지오코더: 여러 결과에서 도로명·지번을 골라 같은 형식으로 만듦 */
 @Suppress("DEPRECATION")
 private fun androidReverseGeocode(context: Context, lat: Double, lng: Double): String = try {
     val lines = Geocoder(context, Locale.KOREA).getFromLocation(lat, lng, 5).orEmpty()
         .mapNotNull { it.getAddressLine(0)?.removePrefix("대한민국 ")?.trim() }
         .filter { it.isNotBlank() }.distinct()
     val roadRe = Regex("""(로|길)\s*\d""")
-    val road = lines.firstOrNull { roadRe.containsMatchIn(it) }
-    val jibun = lines.firstOrNull { !roadRe.containsMatchIn(it) }
-    listOfNotNull(road, jibun).ifEmpty { lines.take(1) }.joinToString("\n")
+    val provinceRe = Regex("""(도|특별시|광역시|특별자치시|특별자치도)$""")
+    fun dropProvince(s: String) = s.split(" ").filter { it.isNotBlank() }
+        .let { t -> if (t.isNotEmpty() && provinceRe.containsMatchIn(t[0])) t.drop(1) else t }
+    val roadLine = lines.firstOrNull { roadRe.containsMatchIn(it) }
+    val jibunLine = lines.firstOrNull { !roadRe.containsMatchIn(it) }
+    if (roadLine == null && jibunLine == null) "" else {
+        val roadTokens = roadLine?.let { dropProvince(it) }.orEmpty()
+        val jibunTokens = jibunLine?.let { dropProvince(it) }.orEmpty()
+        val city = (roadTokens.firstOrNull() ?: jibunTokens.firstOrNull()).orEmpty()
+        val road = roadTokens.drop(1).joinToString(" ")
+        val dongIdx = jibunTokens.indexOfFirst { Regex("""(동|리|가|읍|면)$""").containsMatchIn(it) }
+        val jibun = if (dongIdx >= 0) jibunTokens.drop(dongIdx).joinToString(" ") else jibunTokens.drop(1).joinToString(" ")
+        formatAddress(city, road, jibun)
+    }
 } catch (e: Exception) {
     ""
 }
