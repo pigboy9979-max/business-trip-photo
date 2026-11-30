@@ -105,8 +105,9 @@ object Report {
         textSize = 11f; typeface = Typeface.DEFAULT_BOLD; color = Color.DKGRAY
     }
     private val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f; color = Color.BLACK }
+    private val smallBodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 11f; color = Color.DKGRAY }
     private val smallPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 8f; color = Color.GRAY }
-    private val linePaint = Paint().apply { color = Color.LTGRAY; style = Paint.Style.STROKE; strokeWidth = 0.8f }
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(200, 200, 200); style = Paint.Style.STROKE; strokeWidth = 0.8f }
     private val fillPaint = Paint().apply { color = Color.rgb(240, 240, 240) }
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
 
@@ -119,24 +120,31 @@ object Report {
         // 상단 제목: 내용(제목) + 위치(도로명·지번 주소)
         val title = (number?.let { "$it. " } ?: "") + r.note.ifBlank { "(내용 없음)" }
         y += text(c, title, M, y, W - 2 * M, titlePaint, maxLines = 2) + 4
-        y += text(c, r.address.ifBlank { "위치 미상" }, M, y, W - 2 * M, bodyPaint, maxLines = 3) + 12
+        y += text(c, r.address.ifBlank { "위치 미상" }, M, y, W - 2 * M, smallBodyPaint, maxLines = 3) + 8
+        // 상세 메모
+        if (r.detail.isNotBlank()) {
+            y += text(c, r.detail, M, y, W - 2 * M, bodyPaint, maxLines = 6) + 8
+        }
+        y += 4
 
-        // 근경 / 원경
+        // 근경 / 원경 (화살표 표시한 사진이 있으면 그것을 사용)
         val gap = 10f
         val photoW = (W - 2 * M - gap) / 2
-        val photoH = 290f
-        photo(c, r.nearPath, RectF(M, y, M + photoW, y + photoH), "근경")
-        photo(c, r.farPath, RectF(M + photoW + gap, y, W - M, y + photoH), "원경")
+        val photoH = if (r.detail.isNotBlank()) 255f else 290f
+        photo(c, r.nearShown, RectF(M, y, M + photoW, y + photoH), "근경")
+        photo(c, r.farShown, RectF(M + photoW + gap, y, W - M, y + photoH), "원경")
         y += photoH + 14
 
         // 위치도
-        val mapH = minOf(320f, H - 40f - y)
+        val mapH = maxOf(160f, minOf(320f, H - 40f - y))
         val mapRect = RectF(M, y, W - M, y + mapH)
         val map = if (r.hasLocation) staticMap(listOf(r), 1000, (1000 * mapH / (W - 2 * M)).toInt()) else null
+        c.save(); c.clipPath(rounded(mapRect))
         if (map != null) drawFit(c, map, mapRect, crop = true)
         else placeholder(c, mapRect, if (r.hasLocation) "위치도 (네이버 지도 키 설정 후 표시)\n${coordText(r.lat, r.lng)}" else "위치 정보 없음")
-        c.drawRect(mapRect, linePaint)
-        c.drawText("위치도", M + 4, y + 12, labelPaint)
+        c.restore()
+        c.drawRoundRect(mapRect, RADIUS, RADIUS, linePaint)
+        c.drawText("위치도", M + 6, y + 13, labelPaint)
         footer(c, pageNo, total)
     }
 
@@ -188,16 +196,23 @@ object Report {
         return layout.height.toFloat()
     }
 
+    private const val RADIUS = 6f
+    private fun rounded(rect: RectF) = android.graphics.Path().apply {
+        addRoundRect(rect, RADIUS, RADIUS, android.graphics.Path.Direction.CW)
+    }
+
     private fun photo(c: Canvas, path: String?, rect: RectF, label: String) {
         val bmp = path?.let { loadBitmap(it, 900) }
+        c.save(); c.clipPath(rounded(rect))
         if (bmp != null) {
             drawFit(c, bmp, rect, crop = false)
             bmp.recycle()
         } else placeholder(c, rect, "$label 사진 없음")
-        c.drawRect(rect, linePaint)
         val tw = labelPaint.measureText(label)
-        c.drawRect(rect.left, rect.top, rect.left + tw + 10, rect.top + 16, Paint().apply { color = Color.WHITE })
-        c.drawText(label, rect.left + 5, rect.top + 12, labelPaint)
+        c.drawRect(rect.left, rect.top, rect.left + tw + 12, rect.top + 17, Paint().apply { color = Color.WHITE })
+        c.drawText(label, rect.left + 6, rect.top + 13, labelPaint)
+        c.restore()
+        c.drawRoundRect(rect, RADIUS, RADIUS, linePaint)
     }
 
     private fun placeholder(c: Canvas, rect: RectF, msg: String) {

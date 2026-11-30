@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
+import java.io.File
 
 /** 한 지점 상세: 근경·원경 / 위치도 / 위치·내용 — PDF 한 쪽과 같은 배치 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -64,12 +65,21 @@ fun DetailScreen(
             nearPath = record.nearPath,
             farPath = record.farPath,
             initialAddress = record.address,
-            initialNote = record.note,
             coord = coordText(record.lat, record.lng),
             showContinue = false,
+            initial = record,
             onCancel = { editing = false },
-            onSave = { addr, note, _ ->
-                repo.upsert(record.copy(address = addr.trim(), note = note.trim()))
+            onSave = { m, _ ->
+                // 표시 사진을 새로 만들었으면 예전 표시 사진은 지움 (원본은 유지)
+                if (record.nearMarked != m.nearMarked) record.nearMarked?.let { File(it).delete() }
+                if (record.farMarked != m.farMarked) record.farMarked?.let { File(it).delete() }
+                repo.upsert(
+                    record.copy(
+                        address = m.address, note = m.title, tags = m.tags, customTag = m.customTag,
+                        detail = m.detail, nearArrows = m.nearArrows, farArrows = m.farArrows,
+                        nearMarked = m.nearMarked, farMarked = m.farMarked,
+                    )
+                )
                 editing = false
             },
         )
@@ -112,27 +122,31 @@ fun DetailScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.DarkGray,
             )
+            if (record.detail.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(record.detail, style = MaterialTheme.typography.bodyMedium)
+            }
             Spacer(Modifier.height(12.dp))
             Row {
                 Column(Modifier.weight(1f)) {
                     Text("근경", style = MaterialTheme.typography.labelMedium)
                     PhotoImage(
-                        record.nearPath,
-                        Modifier.fillMaxWidth().aspectRatio(3f / 4f).clickable { fullPhoto = record.nearPath }
+                        record.nearShown,
+                        Modifier.fillMaxWidth().aspectRatio(3f / 4f).frame().clickable { fullPhoto = record.nearShown }
                     )
                 }
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text("원경", style = MaterialTheme.typography.labelMedium)
                     PhotoImage(
-                        record.farPath,
-                        Modifier.fillMaxWidth().aspectRatio(3f / 4f).clickable { record.farPath?.let { fullPhoto = it } }
+                        record.farShown,
+                        Modifier.fillMaxWidth().aspectRatio(3f / 4f).frame().clickable { record.farShown?.let { fullPhoto = it } }
                     )
                 }
             }
             Spacer(Modifier.height(12.dp))
             Text("위치도", style = MaterialTheme.typography.labelMedium)
-            NaverMapBox(listOf(record), Modifier.fillMaxWidth().height(260.dp), showPath = false)
+            NaverMapBox(listOf(record), Modifier.fillMaxWidth().height(260.dp).frame(), showPath = false)
         }
     }
 

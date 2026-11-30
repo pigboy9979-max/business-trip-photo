@@ -151,23 +151,29 @@ fun CameraScreen(
             nearPath = current.near.path,
             farPath = current.far?.path,
             initialAddress = address,
-            initialNote = "",
             coord = coordText(current.location?.latitude, current.location?.longitude),
             showContinue = true,
             onCancel = {
                 current.near.delete(); current.far?.delete(); shot = null
             },
-            onSave = { addr, note, keepShooting ->
+            onSave = { m, keepShooting ->
                 val r = Record(
                     id = UUID.randomUUID().toString(),
                     time = current.time,
                     lat = current.location?.latitude,
                     lng = current.location?.longitude,
                     accuracy = current.location?.accuracy,
-                    address = addr.trim(),
-                    note = note.trim(),
+                    address = m.address,
+                    note = m.title,
                     nearPath = current.near.path,
                     farPath = current.far?.path,
+                    tags = m.tags,
+                    customTag = m.customTag,
+                    detail = m.detail,
+                    nearArrows = m.nearArrows,
+                    farArrows = m.farArrows,
+                    nearMarked = m.nearMarked,
+                    farMarked = m.farMarked,
                 )
                 repo.upsert(r)
                 shot = null

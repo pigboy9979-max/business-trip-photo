@@ -130,7 +130,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("${i + 1}", Modifier.width(24.dp), style = MaterialTheme.typography.titleMedium)
-                        PhotoImage(r.nearPath, Modifier.size(64.dp), maxDim = 200)
+                        PhotoImage(r.nearShown, Modifier.size(64.dp).frame(), maxDim = 200)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
                             Text(r.timeText, style = MaterialTheme.typography.labelMedium, color = Color.Gray)

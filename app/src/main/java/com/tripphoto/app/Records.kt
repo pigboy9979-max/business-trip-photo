@@ -10,7 +10,37 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** 촬영 한 건: 근경 + 원경 사진, 위치, 메모 */
+/** 사진 위 화살표 하나. 좌표는 사진 크기 기준 0~1 (꼬리 x1,y1 → 머리 x2,y2) */
+data class Arrow(val x1: Float, val y1: Float, val x2: Float, val y2: Float) {
+    fun toJson() = JSONArray().apply { put(x1.toDouble()); put(y1.toDouble()); put(x2.toDouble()); put(y2.toDouble()) }
+
+    companion object {
+        fun listToJson(list: List<Arrow>) = JSONArray().apply { list.forEach { put(it.toJson()) } }
+        fun listFromJson(a: JSONArray?): List<Arrow> =
+            if (a == null) emptyList() else (0 until a.length()).mapNotNull { i ->
+                a.optJSONArray(i)?.let {
+                    Arrow(it.optDouble(0).toFloat(), it.optDouble(1).toFloat(), it.optDouble(2).toFloat(), it.optDouble(3).toFloat())
+                }
+            }
+    }
+}
+
+/** 작업 항목 키워드 (묶음별, 표시 순서대로) */
+object WorkItems {
+    val groups: List<Pair<String, List<String>>> = listOf(
+        "노면" to listOf("포트홀 보수", "노면 정비", "차선 도색"),
+        "배수" to listOf("물고임 해소", "빗물받이 청소"),
+        "시설물" to listOf("볼라드 보수", "펜스 보수", "반사경 보수"),
+        "환경·안전" to listOf("제초", "위험수목 제거", "낙하물 제거"),
+    )
+    val all: List<String> = groups.flatMap { it.second }
+
+    /** 선택한 키워드(목록 순서) + 기타 직접 입력을 " · "로 이어 제목을 만듦 */
+    fun title(selected: Collection<String>, custom: String): String =
+        (all.filter { it in selected } + listOf(custom.trim()).filter { it.isNotBlank() }).joinToString(" · ")
+}
+
+/** 촬영 한 건: 근경 + 원경 사진, 위치, 작업 항목·메모 */
 data class Record(
     val id: String,
     val time: Long,
@@ -18,14 +48,24 @@ data class Record(
     val lng: Double?,
     val accuracy: Float?,
     val address: String,
+    /** 제목 (작업 항목을 " · "로 이은 것. 예전 기록은 직접 쓴 내용) */
     val note: String,
-    val nearPath: String,
-    val farPath: String?,
+    val nearPath: String,          // 원본 사진
+    val farPath: String?,          // 원본 사진
+    val tags: List<String> = emptyList(),   // 선택한 작업 항목 키워드
+    val customTag: String = "",             // 기타(직접 입력)
+    val detail: String = "",                // 상세 메모 (여러 줄)
+    val nearArrows: List<Arrow> = emptyList(),
+    val farArrows: List<Arrow> = emptyList(),
+    val nearMarked: String? = null,  // 화살표를 그린 사진 (없으면 원본 사용)
+    val farMarked: String? = null,
 ) {
     val hasLocation get() = lat != null && lng != null
     val day: String get() = DAY.format(Date(time))
     val timeText: String get() = TIME.format(Date(time))
     val dateTimeText: String get() = DATETIME.format(Date(time))
+    val nearShown: String get() = nearMarked ?: nearPath
+    val farShown: String? get() = farMarked ?: farPath
 
     fun toJson() = JSONObject().apply {
         put("id", id); put("time", time)
@@ -33,6 +73,9 @@ data class Record(
         put("accuracy", accuracy?.toDouble() ?: JSONObject.NULL)
         put("address", address); put("note", note)
         put("nearPath", nearPath); put("farPath", farPath ?: JSONObject.NULL)
+        put("tags", JSONArray(tags)); put("customTag", customTag); put("detail", detail)
+        put("nearArrows", Arrow.listToJson(nearArrows)); put("farArrows", Arrow.listToJson(farArrows))
+        put("nearMarked", nearMarked ?: JSONObject.NULL); put("farMarked", farMarked ?: JSONObject.NULL)
     }
 
     companion object {
@@ -50,6 +93,13 @@ data class Record(
             note = o.optString("note"),
             nearPath = o.getString("nearPath"),
             farPath = if (o.isNull("farPath")) null else o.getString("farPath"),
+            tags = o.optJSONArray("tags")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            customTag = o.optString("customTag"),
+            detail = o.optString("detail"),
+            nearArrows = Arrow.listFromJson(o.optJSONArray("nearArrows")),
+            farArrows = Arrow.listFromJson(o.optJSONArray("farArrows")),
+            nearMarked = if (o.isNull("nearMarked") || !o.has("nearMarked")) null else o.getString("nearMarked"),
+            farMarked = if (o.isNull("farMarked") || !o.has("farMarked")) null else o.getString("farMarked"),
         )
     }
 }
@@ -75,8 +125,7 @@ class RecordRepository private constructor(context: Context) {
     @Synchronized
     fun delete(id: String) {
         val r = get(id) ?: return
-        File(r.nearPath).delete()
-        r.farPath?.let { File(it).delete() }
+        listOfNotNull(r.nearPath, r.farPath, r.nearMarked, r.farMarked).forEach { File(it).delete() }
         _records.value = _records.value.filter { it.id != id }
         save()
     }

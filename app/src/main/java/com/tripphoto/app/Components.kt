@@ -46,7 +46,23 @@ import com.naver.maps.geometry.LatLngBounds
 import com.naver.maps.map.CameraUpdate
 import com.naver.maps.map.MapView
 import com.naver.maps.map.NaverMap
+import com.naver.maps.map.NaverMapOptions
 import com.naver.maps.map.NaverMapSdk
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.launch
+import java.io.File
 import com.naver.maps.map.overlay.Marker
 import com.naver.maps.map.overlay.Overlay
 import com.naver.maps.map.overlay.PathOverlay
@@ -84,7 +100,8 @@ fun NaverMapBox(
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val mapView = remember { MapView(context).apply { onCreate(null) } }
+    // TextureView 사용: 둥근 테두리 안으로 지도가 잘리도록
+    val mapView = remember { MapView(context, NaverMapOptions().useTextureView(true)).apply { onCreate(null) } }
     var naverMap by remember { mutableStateOf<NaverMap?>(null) }
     val overlays = remember { mutableListOf<Overlay>() }
 
@@ -166,20 +183,94 @@ fun NaverMapBox(
     }
 }
 
-/** 메모 입력/수정 화면: 위치(주소)와 내용 */
+/** 사진·지도 공통 테두리: 얇은 회색 선 + 살짝 둥근 모서리 */
+private val FrameShape = RoundedCornerShape(8.dp)
+fun Modifier.frame(): Modifier = this.clip(FrameShape).border(1.dp, Color(0xFFC8C8C8), FrameShape)
+
+/** 메모 입력 결과 */
+data class MemoResult(
+    val address: String,
+    val tags: List<String>,
+    val customTag: String,
+    val detail: String,
+    val nearArrows: List<Arrow>,
+    val farArrows: List<Arrow>,
+    val nearMarked: String?,
+    val farMarked: String?,
+) {
+    val title: String get() = WorkItems.title(tags, customTag)
+}
+
+/** 메모 입력/수정 화면: 사진 표시, 위치, 작업 항목, 상세 메모 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MemoEditor(
     nearPath: String,
     farPath: String?,
     initialAddress: String,
-    initialNote: String,
     coord: String,
     onCancel: () -> Unit,
-    onSave: (address: String, note: String, continueShooting: Boolean) -> Unit,
+    onSave: (result: MemoResult, continueShooting: Boolean) -> Unit,
     showContinue: Boolean,
+    initial: Record? = null,
 ) {
+    val scope = rememberCoroutineScope()
     var address by remember(initialAddress) { mutableStateOf(initialAddress) }
-    var note by remember { mutableStateOf(initialNote) }
+    // 예전 기록(키워드 없이 제목만 있는 것)은 제목을 '기타'로 옮겨 그대로 유지
+    val selected = remember {
+        mutableStateListOf<String>().apply { initial?.tags?.let { addAll(it) } }
+    }
+    var custom by remember {
+        mutableStateOf(
+            when {
+                initial == null -> ""
+                initial.tags.isEmpty() && initial.customTag.isBlank() -> initial.note
+                else -> initial.customTag
+            }
+        )
+    }
+    var detail by remember { mutableStateOf(initial?.detail ?: "") }
+    var nearArrows by remember { mutableStateOf(initial?.nearArrows ?: emptyList()) }
+    var farArrows by remember { mutableStateOf(initial?.farArrows ?: emptyList()) }
+    var nearMarked by remember { mutableStateOf(initial?.nearMarked) }
+    var farMarked by remember { mutableStateOf(initial?.farMarked) }
+    val createdFiles = remember { mutableListOf<File>() }   // 이번 편집에서 새로 만든 표시 사진
+    var editing by remember { mutableStateOf<String?>(null) }  // "near" / "far"
+    var rendering by remember { mutableStateOf(false) }
+
+    fun result() = MemoResult(address.trim(), WorkItems.all.filter { it in selected }, custom.trim(), detail.trim(),
+        nearArrows, farArrows, nearMarked, farMarked)
+    fun cancel() { createdFiles.forEach { it.delete() }; onCancel() }
+
+    val which = editing
+    if (which != null) {
+        val src = if (which == "near") nearPath else farPath ?: return
+        ArrowEditor(
+            path = src,
+            initial = if (which == "near") nearArrows else farArrows,
+            onCancel = { editing = null },
+            onDone = { arrows ->
+                editing = null
+                rendering = true
+                scope.launch {
+                    val out = if (arrows.isEmpty()) null else renderMarked(
+                        src, arrows, File(File(src).parentFile, "mark_${which}_${System.currentTimeMillis()}.jpg")
+                    )
+                    out?.let { createdFiles += it }
+                    if (which == "near") {
+                        nearMarked?.let { old -> createdFiles.find { it.path == old }?.let { it.delete(); createdFiles.remove(it) } }
+                        nearArrows = arrows; nearMarked = out?.path
+                    } else {
+                        farMarked?.let { old -> createdFiles.find { it.path == old }?.let { it.delete(); createdFiles.remove(it) } }
+                        farArrows = arrows; farMarked = out?.path
+                    }
+                    rendering = false
+                }
+            },
+        )
+        return
+    }
+
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(
             Modifier.systemBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp)
@@ -187,34 +278,72 @@ fun MemoEditor(
             Text("메모 입력", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(12.dp))
             Row {
-                PhotoImage(nearPath, Modifier.weight(1f).height(150.dp), maxDim = 600)
-                Spacer(Modifier.padding(4.dp))
-                PhotoImage(farPath, Modifier.weight(1f).height(150.dp), maxDim = 600)
+                PhotoImage(
+                    nearMarked ?: nearPath,
+                    Modifier.weight(1f).height(150.dp).frame().clickable(enabled = !rendering) { editing = "near" },
+                    maxDim = 600,
+                )
+                Spacer(Modifier.width(8.dp))
+                PhotoImage(
+                    farMarked ?: farPath,
+                    Modifier.weight(1f).height(150.dp).frame()
+                        .clickable(enabled = farPath != null && !rendering) { editing = "far" },
+                    maxDim = 600,
+                )
             }
             Row {
                 Text("근경", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
                 Text("원경", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
             }
-            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (rendering) CircularProgressIndicator(Modifier.height(16.dp).width(16.dp))
+                Text(
+                    if (rendering) "  화살표 그리는 중…" else "사진을 누르면 빨간 화살표로 표시할 수 있어요",
+                    style = MaterialTheme.typography.bodySmall, color = Color.Gray,
+                )
+            }
+            Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 address, { address = it }, Modifier.fillMaxWidth(),
                 label = { Text("위치") }, supportingText = { Text(coord) }
             )
             Spacer(Modifier.height(8.dp))
+            Text("작업 항목 (여러 개 선택)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            WorkItems.groups.forEach { (group, items) ->
+                Text(group, style = MaterialTheme.typography.labelMedium, color = Color.Gray, modifier = Modifier.padding(top = 6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items.forEach { item ->
+                        FilterChip(
+                            selected = item in selected,
+                            onClick = { if (item in selected) selected.remove(item) else selected.add(item) },
+                            label = { Text(item) },
+                        )
+                    }
+                }
+            }
             OutlinedTextField(
-                note, { note = it }, Modifier.fillMaxWidth().height(140.dp),
-                label = { Text("내용") }, placeholder = { Text("예: 배수로 균열, 보수 필요") }
+                custom, { custom = it }, Modifier.fillMaxWidth().padding(top = 6.dp),
+                label = { Text("기타 (직접 입력)") }, singleLine = true,
+            )
+            val title = WorkItems.title(selected, custom)
+            Text(
+                "제목: " + title.ifBlank { "(작업 항목을 골라 주세요)" },
+                style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 6.dp)
+            )
+            OutlinedTextField(
+                detail, { detail = it }, Modifier.fillMaxWidth().height(140.dp),
+                label = { Text("상세 메모") }, placeholder = { Text("예: 가로 1m 포트홀, 우천 시 물고임 심함") }
             )
             Spacer(Modifier.height(16.dp))
             if (showContinue) {
-                Button({ onSave(address, note, true) }, Modifier.fillMaxWidth()) { Text("저장하고 계속 촬영") }
+                Button({ onSave(result(), true) }, Modifier.fillMaxWidth(), enabled = !rendering) { Text("저장하고 계속 촬영") }
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton({ onSave(address, note, false) }, Modifier.fillMaxWidth()) { Text("저장하고 보기") }
+                OutlinedButton({ onSave(result(), false) }, Modifier.fillMaxWidth(), enabled = !rendering) { Text("저장하고 보기") }
             } else {
-                Button({ onSave(address, note, false) }, Modifier.fillMaxWidth()) { Text("저장") }
+                Button({ onSave(result(), false) }, Modifier.fillMaxWidth(), enabled = !rendering) { Text("저장") }
             }
             Spacer(Modifier.height(8.dp))
-            OutlinedButton(onCancel, Modifier.fillMaxWidth()) { Text(if (showContinue) "사진 버리기" else "취소") }
+            OutlinedButton({ cancel() }, Modifier.fillMaxWidth()) { Text(if (showContinue) "사진 버리기" else "취소") }
         }
     }
 }
