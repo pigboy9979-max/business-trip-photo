@@ -22,8 +22,10 @@ android {
         applicationId = "com.tripphoto.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        // GitHub Actions 빌드 번호(build-N)를 버전으로 사용 → 앱 안 업데이트 확인에 씀
+        val buildNo = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = buildNo
+        versionName = "0.1.$buildNo"
 
         manifestPlaceholders["naverKeyId"] = key("NAVER_CLIENT_ID")
         buildConfigField("String", "NAVER_CLIENT_ID", "\"${key("NAVER_CLIENT_ID")}\"")
