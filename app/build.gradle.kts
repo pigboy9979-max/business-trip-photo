@@ -12,7 +12,7 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 fun key(name: String): String =
-    (project.findProperty(name) as String?) ?: localProps.getProperty(name) ?: System.getenv(name) ?: ""
+    ((project.findProperty(name) as String?) ?: localProps.getProperty(name) ?: System.getenv(name) ?: "").trim()
 
 android {
     namespace = "com.tripphoto.app"
