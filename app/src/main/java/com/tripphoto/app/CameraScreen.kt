@@ -173,6 +173,7 @@ fun CameraScreen(
                     detail = m.detail,
                     nearArrows = m.nearArrows,
                     farArrows = m.farArrows,
+                    nearMeasures = m.nearMeasures, farMeasures = m.farMeasures,
                     nearMarked = m.nearMarked,
                     farMarked = m.farMarked,
                 )

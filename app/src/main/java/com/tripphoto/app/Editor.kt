@@ -4,6 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -73,6 +82,8 @@ data class MemoResult(
     val detail: String,
     val nearArrows: List<Arrow>,
     val farArrows: List<Arrow>,
+    val nearMeasures: List<Measure>,
+    val farMeasures: List<Measure>,
     val nearMarked: String?,
     val farMarked: String?,
     val lat: Double?,
@@ -95,6 +106,7 @@ fun AccentDot(size: Int = 8) {
  * 기록 입력/수정 화면. 순서: 상단 바 → 근경/원경 → 안내 → 주소 → 작업 항목 → 상세 메모 → 저장.
  * 한 화면에 스크롤 없이 들어가도록 상세 메모 칸이 남는 공간을 채움.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MemoEditor(
     nearPath: String,
@@ -126,16 +138,19 @@ fun MemoEditor(
     var detail by remember { mutableStateOf(initial?.detail ?: "") }
     var nearArrows by remember { mutableStateOf(initial?.nearArrows ?: emptyList()) }
     var farArrows by remember { mutableStateOf(initial?.farArrows ?: emptyList()) }
+    var nearMeasures by remember { mutableStateOf(initial?.nearMeasures ?: emptyList()) }
+    var farMeasures by remember { mutableStateOf(initial?.farMeasures ?: emptyList()) }
     var nearMarked by remember { mutableStateOf(initial?.nearMarked) }
     var farMarked by remember { mutableStateOf(initial?.farMarked) }
     val createdFiles = remember { mutableListOf<File>() }
     var editing by remember { mutableStateOf<String?>(null) }
     var rendering by remember { mutableStateOf(false) }
     var pickingLocation by remember { mutableStateOf(false) }
+    var focus by remember { mutableStateOf("") }   // 지금 입력 중인 칸
 
     fun result() = MemoResult(
         address.trim(), WorkItems.all.filter { it in selected }, custom.trim(), detail.trim(),
-        nearArrows, farArrows, nearMarked, farMarked, lat, lng,
+        nearArrows, farArrows, nearMeasures, farMeasures, nearMarked, farMarked, lat, lng,
     )
     fun cancel() { createdFiles.forEach { it.delete() }; onCancel() }
 
@@ -158,19 +173,20 @@ fun MemoEditor(
         ArrowEditor(
             path = src,
             initial = if (which == "near") nearArrows else farArrows,
+            initialMeasures = if (which == "near") nearMeasures else farMeasures,
             onCancel = { editing = null },
-            onDone = { arrows ->
+            onDone = { arrows, measures ->
                 editing = null
                 rendering = true
                 scope.launch {
-                    val out = if (arrows.isEmpty()) null else renderMarked(
-                        src, arrows, File(File(src).parentFile, "mark_${which}_${System.currentTimeMillis()}.jpg")
+                    val out = if (arrows.isEmpty() && measures.isEmpty()) null else renderMarked(
+                        src, arrows, measures, File(File(src).parentFile, "mark_${which}_${System.currentTimeMillis()}.jpg")
                     )
                     out?.let { createdFiles += it }
                     val old = if (which == "near") nearMarked else farMarked
                     old?.let { o -> createdFiles.find { it.path == o }?.let { it.delete(); createdFiles.remove(it) } }
-                    if (which == "near") { nearArrows = arrows; nearMarked = out?.path }
-                    else { farArrows = arrows; farMarked = out?.path }
+                    if (which == "near") { nearArrows = arrows; nearMeasures = measures; nearMarked = out?.path }
+                    else { farArrows = arrows; farMeasures = measures; farMarked = out?.path }
                     rendering = false
                 }
             },
@@ -178,6 +194,10 @@ fun MemoEditor(
         return
     }
 
+    // 자판이 올라오면: 상세 메모 입력 중엔 메모 칸만, 기타 입력 중엔 사진·주소를 접어 입력칸이 자판 바로 위에 보이게
+    val imeOn = WindowInsets.isImeVisible
+    val onlyDetail = imeOn && focus == "detail"
+    val hideTop = imeOn && (focus == "detail" || focus == "custom")
     Column(Modifier.fillMaxSize().background(AppColors.Background).systemBarsPadding().imePadding()) {
         // 상단 바: 흰 바탕 + 남색 글씨
         Row(
@@ -199,6 +219,7 @@ fun MemoEditor(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (!hideTop) {
             // 근경 / 원경
             Row(Modifier.fillMaxWidth().height(120.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 EditorPhoto(nearMarked ?: nearPath, "근경", Modifier.weight(1f), enabled = !rendering) { editing = "near" }
@@ -226,7 +247,8 @@ fun MemoEditor(
                     BasicTextField(
                         address, { address = it },
                         textStyle = TextStyle(fontSize = 14.sp, color = Color(0xFF1F2933)),
-                        singleLine = true, modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) focus = "address" },
                     )
                 }
                 Text(
@@ -234,6 +256,8 @@ fun MemoEditor(
                     modifier = Modifier.clickable { pickingLocation = true }.padding(start = 8.dp, top = 4.dp, bottom = 4.dp)
                 )
             }
+            }
+            if (!onlyDetail) {
             // 작업 항목
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("작업 항목", color = AppColors.Navy, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -263,9 +287,10 @@ fun MemoEditor(
                     BasicTextField(
                         custom, { custom = it }, singleLine = true,
                         textStyle = TextStyle(fontSize = 13.sp, color = Color(0xFF1F2933)),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) focus = "custom" },
                     )
                 }
+            }
             }
             // 상세 메모: 남는 공간을 채우고, 긴 메모는 칸 안에서 스크롤
             Box(Modifier.weight(1f).fillMaxWidth().card().padding(12.dp)) {
@@ -273,13 +298,13 @@ fun MemoEditor(
                 BasicTextField(
                     detail, { detail = it },
                     textStyle = TextStyle(fontSize = 14.sp, color = Color(0xFF1F2933)),
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().onFocusChanged { if (it.isFocused) focus = "detail" },
                 )
             }
         }
 
-        // 저장 버튼 (남색, 크게)
-        Row(
+        // 저장 버튼 (남색, 크게) — 자판이 떠 있는 동안은 숨겨 입력칸을 넓게
+        if (!imeOn) Row(
             Modifier.fillMaxWidth().background(Color.White).padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -363,6 +388,30 @@ fun LocationPicker(initial: LatLng?, onCancel: () -> Unit, onDone: (LatLng) -> U
     var picked by remember { mutableStateOf(initial) }
     val marker = remember { Marker() }
     var map by remember { mutableStateOf<NaverMap?>(null) }
+    val scope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var searchMsg by remember { mutableStateOf<String?>(null) }
+
+    fun search() {
+        if (query.isBlank() || searching) return
+        focusManager.clearFocus()
+        searching = true
+        scope.launch {
+            val center = map?.cameraPosition?.target ?: picked
+            val r = geocode(context, query, center?.latitude, center?.longitude)
+            searching = false
+            if (r == null) {
+                searchMsg = "주소를 찾지 못했어요. 다르게 입력하거나 지도를 눌러 주세요."
+            } else {
+                val p = LatLng(r.first, r.second)
+                picked = p
+                map?.moveCamera(CameraUpdate.scrollAndZoomTo(p, 17.0))
+                searchMsg = null
+            }
+        }
+    }
 
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, e ->
@@ -403,10 +452,29 @@ fun LocationPicker(initial: LatLng?, onCancel: () -> Unit, onDone: (LatLng) -> U
             IconButton(onCancel) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "닫기", tint = AppColors.Navy) }
             Text("위치 지정", color = AppColors.Navy, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
+        // 주소 검색: 도로명("경의로 1180")이나 지번("와동동 1415")으로 핀 이동
+        Row(
+            Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                query, { query = it; searchMsg = null }, Modifier.weight(1f),
+                placeholder = { Text("주소 검색 (예: 경의로 1180, 와동동 1415)", fontSize = 13.sp) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { search() }),
+            )
+            Spacer(Modifier.width(8.dp))
+            Button(
+                { search() }, Modifier.height(52.dp), enabled = !searching,
+                colors = ButtonDefaults.buttonColors(containerColor = AppColors.Navy),
+            ) { Text(if (searching) "찾는 중" else "검색") }
+        }
         Text(
-            "사진을 찍은 곳을 지도에서 눌러 주세요",
-            fontSize = 12.sp, fontStyle = FontStyle.Italic, color = Color(0xFF9AA4AF),
-            modifier = Modifier.padding(12.dp)
+            searchMsg ?: "검색하거나 지도를 눌러 위치를 정하세요. 핀은 지도를 눌러 옮길 수 있어요.",
+            fontSize = 12.sp, fontStyle = FontStyle.Italic,
+            color = if (searchMsg != null) AppColors.Accent else Color(0xFF9AA4AF),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         )
         AndroidView({ mapView }, Modifier.weight(1f).fillMaxWidth())
         Row(Modifier.fillMaxWidth().background(Color.White).padding(12.dp)) {

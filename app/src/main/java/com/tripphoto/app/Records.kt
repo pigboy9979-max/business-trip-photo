@@ -25,6 +25,27 @@ data class Arrow(val x1: Float, val y1: Float, val x2: Float, val y2: Float) {
     }
 }
 
+/** 거리 표시 하나: 양끝 세모 화살표 직선 + 직접 입력한 라벨(예: 약 5m). 좌표는 0~1 */
+data class Measure(val x1: Float, val y1: Float, val x2: Float, val y2: Float, val label: String) {
+    fun toJson() = JSONObject().apply {
+        put("x1", x1.toDouble()); put("y1", y1.toDouble()); put("x2", x2.toDouble()); put("y2", y2.toDouble())
+        put("label", label)
+    }
+
+    companion object {
+        fun listToJson(list: List<Measure>) = JSONArray().apply { list.forEach { put(it.toJson()) } }
+        fun listFromJson(a: JSONArray?): List<Measure> =
+            if (a == null) emptyList() else (0 until a.length()).mapNotNull { i ->
+                a.optJSONObject(i)?.let {
+                    Measure(
+                        it.optDouble("x1").toFloat(), it.optDouble("y1").toFloat(),
+                        it.optDouble("x2").toFloat(), it.optDouble("y2").toFloat(), it.optString("label"),
+                    )
+                }
+            }
+    }
+}
+
 /** 작업 항목 키워드 (묶음별, 표시 순서대로) */
 object WorkItems {
     val groups: List<Pair<String, List<String>>> = listOf(
@@ -57,6 +78,8 @@ data class Record(
     val detail: String = "",                // 상세 메모 (여러 줄)
     val nearArrows: List<Arrow> = emptyList(),
     val farArrows: List<Arrow> = emptyList(),
+    val nearMeasures: List<Measure> = emptyList(),
+    val farMeasures: List<Measure> = emptyList(),
     val nearMarked: String? = null,  // 화살표를 그린 사진 (없으면 원본 사용)
     val farMarked: String? = null,
 ) {
@@ -75,6 +98,7 @@ data class Record(
         put("nearPath", nearPath); put("farPath", farPath ?: JSONObject.NULL)
         put("tags", JSONArray(tags)); put("customTag", customTag); put("detail", detail)
         put("nearArrows", Arrow.listToJson(nearArrows)); put("farArrows", Arrow.listToJson(farArrows))
+        put("nearMeasures", Measure.listToJson(nearMeasures)); put("farMeasures", Measure.listToJson(farMeasures))
         put("nearMarked", nearMarked ?: JSONObject.NULL); put("farMarked", farMarked ?: JSONObject.NULL)
     }
 
@@ -98,6 +122,8 @@ data class Record(
             detail = o.optString("detail"),
             nearArrows = Arrow.listFromJson(o.optJSONArray("nearArrows")),
             farArrows = Arrow.listFromJson(o.optJSONArray("farArrows")),
+            nearMeasures = Measure.listFromJson(o.optJSONArray("nearMeasures")),
+            farMeasures = Measure.listFromJson(o.optJSONArray("farMeasures")),
             nearMarked = if (o.isNull("nearMarked") || !o.has("nearMarked")) null else o.getString("nearMarked"),
             farMarked = if (o.isNull("farMarked") || !o.has("farMarked")) null else o.getString("farMarked"),
         )

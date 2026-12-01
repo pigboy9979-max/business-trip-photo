@@ -80,6 +80,7 @@ fun DetailScreen(
                         lat = m.lat, lng = m.lng,
                         accuracy = if (m.lat == record.lat && m.lng == record.lng) record.accuracy else null,
                         detail = m.detail, nearArrows = m.nearArrows, farArrows = m.farArrows,
+                        nearMeasures = m.nearMeasures, farMeasures = m.farMeasures,
                         nearMarked = m.nearMarked, farMarked = m.farMarked,
                     )
                 )

@@ -104,6 +104,7 @@ fun GalleryImport(
                 nearPath = cur.near.path, farPath = cur.far?.path,
                 tags = m.tags, customTag = m.customTag, detail = m.detail,
                 nearArrows = m.nearArrows, farArrows = m.farArrows,
+                    nearMeasures = m.nearMeasures, farMeasures = m.farMeasures,
                 nearMarked = m.nearMarked, farMarked = m.farMarked,
             )
             repo.upsert(r)

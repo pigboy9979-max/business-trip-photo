@@ -157,6 +157,44 @@ private fun androidReverseGeocode(context: Context, lat: Double, lng: Double): S
     ""
 }
 
+/**
+ * 주소 글자 → 좌표. 예) "경의로 1180", "와동동 1415".
+ * 네이버 지오코딩(현재 지도 중심 근처 우선), 실패하면 휴대폰 기본 지오코더. 못 찾으면 null.
+ */
+@Suppress("DEPRECATION")
+suspend fun geocode(context: Context, query: String, nearLat: Double?, nearLng: Double?): Pair<Double, Double>? =
+    withContext(Dispatchers.IO) {
+        val q = query.trim()
+        if (q.isEmpty()) return@withContext null
+        val id = BuildConfig.NAVER_CLIENT_ID
+        val secret = BuildConfig.NAVER_CLIENT_SECRET
+        if (id.isNotBlank() && secret.isNotBlank()) {
+            try {
+                var url = "https://maps.apigw.ntruss.com/map-geocode/v2/geocode?query=" +
+                    java.net.URLEncoder.encode(q, "UTF-8")
+                if (nearLat != null && nearLng != null) url += "&coordinate=$nearLng,$nearLat"
+                val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                conn.setRequestProperty("x-ncp-apigw-api-key-id", id)
+                conn.setRequestProperty("x-ncp-apigw-api-key", secret)
+                conn.connectTimeout = 6000; conn.readTimeout = 6000
+                if (conn.responseCode == 200) {
+                    val json = org.json.JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val first = json.optJSONArray("addresses")?.optJSONObject(0)
+                    if (first != null) {
+                        val x = first.optString("x").toDoubleOrNull()
+                        val y = first.optString("y").toDoubleOrNull()
+                        if (x != null && y != null) return@withContext y to x
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+        try {
+            Geocoder(context, Locale.KOREA).getFromLocationName(q, 1)?.firstOrNull()?.let { it.latitude to it.longitude }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
 fun coordText(lat: Double?, lng: Double?): String =
     if (lat == null || lng == null) "위치 정보 없음"
     else String.format(Locale.US, "%.6f, %.6f", lat, lng)
