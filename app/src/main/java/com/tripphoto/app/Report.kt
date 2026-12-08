@@ -41,7 +41,7 @@ object Report {
 
     suspend fun create(context: Context, records: List<Record>): List<File> = withContext(Dispatchers.IO) {
         val day = records.firstOrNull()?.day ?: ""
-        val total = records.size + if (records.size > 1) 1 else 0
+        val total = records.sumOf { 1 + (it.extraPaths.size + 3) / 4 } + if (records.size > 1) 1 else 0
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }   // 지난번 만든 이미지 정리
         val stamp = SimpleDateFormat("HHmmss", Locale.KOREA).format(Date())
@@ -71,6 +71,12 @@ object Report {
             else "출장보고_${day}_${stamp}_%02d.jpg".format(n)
             page(name) { drawRecord(it, r, if (records.size > 1) i + 1 else null, n, total) }
             pageNo++
+            // 추가 사진: 한 장에 4장씩
+            r.extraPaths.chunked(4).forEachIndexed { k, four ->
+                val m = pageNo
+                page("출장보고_${day}_${stamp}_%02d.jpg".format(m)) { drawExtras(it, r, if (records.size > 1) i + 1 else null, four, m, total) }
+                pageNo++
+            }
         }
         files
     }
@@ -162,6 +168,23 @@ object Report {
         footer(c, pageNo, total)
     }
 
+    private fun drawExtras(c: Canvas, r: Record, number: Int?, paths: List<String>, pageNo: Int, total: Int) {
+        var y = M + 6
+        val title = (number?.let { "$it. " } ?: "") + "추가 사진 · " + r.note.ifBlank { "(내용 없음)" }
+        y += text(c, title, M, y, W - 2 * M, titlePaint, maxLines = 2) + 4
+        c.drawCircle(M + 3f, y + 7.5f, 2.6f, accentPaint)
+        y += text(c, r.address.ifBlank { "위치 미상" }, M + 10, y, W - 2 * M - 10, smallBodyPaint, maxLines = 2) + 12
+        val gap = 10f
+        val cw = (W - 2 * M - gap) / 2
+        val ch = (H - 40f - y - gap) / 2
+        paths.forEachIndexed { k, path ->
+            val x = M + (k % 2) * (cw + gap)
+            val yy = y + (k / 2) * (ch + gap)
+            photo(c, path, RectF(x, yy, x + cw, yy + ch), "추가")
+        }
+        footer(c, pageNo, total)
+    }
+
     private fun drawSummary(c: Canvas, records: List<Record>, day: String, pageNo: Int, total: Int) {
         var y = M + 6
         y += text(c, "출장 사진 보고서", M, y, W - 2 * M, titlePaint) + 4
@@ -247,7 +270,7 @@ object Report {
     }
 
     /** 네이버 Static Map API로 지도 이미지 받기. 키가 없거나 실패하면 null. */
-    private fun staticMap(records: List<Record>, w: Int, h: Int): Bitmap? {
+    fun staticMap(records: List<Record>, w: Int, h: Int): Bitmap? {
         val id = BuildConfig.NAVER_CLIENT_ID
         val secret = BuildConfig.NAVER_CLIENT_SECRET
         if (id.isBlank() || secret.isBlank() || records.isEmpty()) return null

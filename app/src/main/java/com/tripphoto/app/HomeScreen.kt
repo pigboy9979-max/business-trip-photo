@@ -1,7 +1,13 @@
 package com.tripphoto.app
 
 import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,36 +67,12 @@ fun HomeScreen(
     var selectedDay by rememberSaveable { mutableStateOf<String?>(null) }
     val day = selectedDay?.takeIf { it in days } ?: days.firstOrNull()
     val dayRecords = records.filter { it.day == day }
-    var making by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("출장 사진") },
-                actions = {
-                    TextButton(
-                        enabled = dayRecords.isNotEmpty() && !making,
-                        onClick = {
-                            making = true
-                            scope.launch {
-                                try {
-                                    val files = Report.create(context, dayRecords)
-                                    if (Report.saveToGallery(context, files))
-                                        Toast.makeText(context, "갤러리 '출장사진' 폴더에 ${files.size}장 저장됨", Toast.LENGTH_SHORT).show()
-                                    Report.share(context, files)
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "이미지 생성 실패: ${e.message}", Toast.LENGTH_LONG).show()
-                                } finally {
-                                    making = false
-                                }
-                            }
-                        }
-                    ) {
-                        Icon(Icons.Default.Share, null)
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (making) "만드는 중…" else "이미지로 공유")
-                    }
-                }
+                actions = { ShareMenuButton(dayRecords, withLabel = true) }
             )
         },
         floatingActionButton = {
@@ -137,21 +119,33 @@ fun HomeScreen(
             )
             LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
                 itemsIndexed(dayRecords, key = { _, r -> r.id }) { i, r ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { onOpen(r.id) }.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    // 사진을 크게: 근경·원경을 나란히 보여 들어가지 않아도 어떤 건인지 알 수 있게
+                    Column(
+                        Modifier.fillMaxWidth().clickable { onOpen(r.id) }.padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
-                        Text("${i + 1}", Modifier.width(24.dp), style = MaterialTheme.typography.titleMedium)
-                        PhotoImage(r.nearShown, Modifier.size(64.dp).frame(), maxDim = 200)
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(r.timeText, style = MaterialTheme.typography.labelMedium, color = Color.Gray)
-                            Text(r.address.ifBlank { "위치 미상" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                r.note.ifBlank { "(메모 없음)" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.bodySmall, color = Color.DarkGray
-                            )
+                        Row(Modifier.fillMaxWidth().height(170.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PhotoImage(r.nearShown, Modifier.weight(1f).fillMaxHeight().frame(), maxDim = 700)
+                            if (r.farShown != null) PhotoImage(r.farShown, Modifier.weight(1f).fillMaxHeight().frame(), maxDim = 700)
                         }
+                        Spacer(Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${i + 1}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(AppColors.Navy)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                r.note.ifBlank { "(내용 없음)" }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.Bold, fontSize = 16.sp, color = AppColors.Navy,
+                            )
+                            if (r.extraPaths.isNotEmpty()) Text("+${r.extraPaths.size}장 ", fontSize = 12.sp, color = AppColors.Accent)
+                            Text(r.timeText, style = MaterialTheme.typography.labelMedium, color = Color.Gray)
+                        }
+                        Text(
+                            r.address.ifBlank { "위치 미상" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            fontSize = 13.sp, color = AppColors.SubText, modifier = Modifier.padding(top = 2.dp),
+                        )
                     }
                     HorizontalDivider()
                 }

@@ -82,6 +82,7 @@ data class Record(
     val farMeasures: List<Measure> = emptyList(),
     val nearMarked: String? = null,  // 화살표를 그린 사진 (없으면 원본 사용)
     val farMarked: String? = null,
+    val extraPaths: List<String> = emptyList(),   // 원경·근경 외 추가 사진
 ) {
     val hasLocation get() = lat != null && lng != null
     val day: String get() = DAY.format(Date(time))
@@ -100,6 +101,7 @@ data class Record(
         put("nearArrows", Arrow.listToJson(nearArrows)); put("farArrows", Arrow.listToJson(farArrows))
         put("nearMeasures", Measure.listToJson(nearMeasures)); put("farMeasures", Measure.listToJson(farMeasures))
         put("nearMarked", nearMarked ?: JSONObject.NULL); put("farMarked", farMarked ?: JSONObject.NULL)
+        put("extraPaths", JSONArray(extraPaths))
     }
 
     companion object {
@@ -126,6 +128,7 @@ data class Record(
             farMeasures = Measure.listFromJson(o.optJSONArray("farMeasures")),
             nearMarked = if (o.isNull("nearMarked") || !o.has("nearMarked")) null else o.getString("nearMarked"),
             farMarked = if (o.isNull("farMarked") || !o.has("farMarked")) null else o.getString("farMarked"),
+            extraPaths = o.optJSONArray("extraPaths")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
         )
     }
 }
@@ -151,7 +154,7 @@ class RecordRepository private constructor(context: Context) {
     @Synchronized
     fun delete(id: String) {
         val r = get(id) ?: return
-        listOfNotNull(r.nearPath, r.farPath, r.nearMarked, r.farMarked).forEach { File(it).delete() }
+        (listOfNotNull(r.nearPath, r.farPath, r.nearMarked, r.farMarked) + r.extraPaths).forEach { File(it).delete() }
         _records.value = _records.value.filter { it.id != id }
         save()
     }

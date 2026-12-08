@@ -7,6 +7,15 @@ import android.graphics.Canvas as ACanvas
 import android.graphics.Paint as APaint
 import android.graphics.Path as APath
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -291,20 +300,37 @@ fun ArrowEditor(
     }
 
     askLabel?.let { line ->
-        var text by remember(line) { mutableStateOf("약 m") }
+        // 숫자만 입력 (단위 m 는 칸 밖에 표시), 숫자 자판이 바로 뜨게
+        var num by remember(line) { mutableStateOf("") }
+        val focus = remember { FocusRequester() }
+        LaunchedEffect(line) { focus.requestFocus() }
+        fun put() {
+            val n = num.trim().trimEnd('.')
+            measures += line.copy(label = if (n.isEmpty()) "" else "약 ${n}m")
+            history += Tool.MEASURE
+            askLabel = null
+        }
         AlertDialog(
             onDismissRequest = { askLabel = null },
             title = { Text("거리 입력") },
             text = {
-                OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("예: 약 5m") })
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("약", fontSize = 18.sp)
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedTextField(
+                        num,
+                        { v -> num = v.filter { it.isDigit() || it == '.' }.take(6) },
+                        Modifier.weight(1f).focusRequester(focus),
+                        singleLine = true,
+                        placeholder = { Text("예: 5") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { put() }),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("m", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
             },
-            confirmButton = {
-                TextButton({
-                    measures += line.copy(label = text.trim())
-                    history += Tool.MEASURE
-                    askLabel = null
-                }) { Text("넣기") }
-            },
+            confirmButton = { TextButton({ put() }) { Text("넣기") } },
             dismissButton = { TextButton({ askLabel = null }) { Text("취소") } },
         )
     }

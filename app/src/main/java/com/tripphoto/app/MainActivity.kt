@@ -105,10 +105,6 @@ private fun App(repo: RecordRepository) {
                 }
             }
         }
-        is Screen.Detail -> {
-            val r = records.find { it.id == s.id }
-            if (r == null) LaunchedEffect(s.id) { screen = Screen.Home }
-            else DetailScreen(r, repo, onBack = { screen = Screen.Home })
-        }
+        is Screen.Detail -> DetailScreen(records, s.id, repo, onBack = { screen = Screen.Home })
     }
 }
