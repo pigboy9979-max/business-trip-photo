@@ -96,6 +96,7 @@ fun NaverMapBox(
     records: List<Record>,
     modifier: Modifier = Modifier,
     showPath: Boolean = true,
+    focus: Record? = null,          // 이 기록 위치로 지도를 옮기고 표시를 강조
     onMarkerClick: (Record) -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -137,7 +138,7 @@ fun NaverMapBox(
         mapView.getMapAsync { naverMap = it }
     }
 
-    LaunchedEffect(naverMap, records, showPath) {
+    LaunchedEffect(naverMap, records, showPath, focus?.id) {
         val map = naverMap ?: return@LaunchedEffect
         overlays.forEach { it.map = null }
         overlays.clear()
@@ -146,6 +147,11 @@ fun NaverMapBox(
         located.forEachIndexed { i, r ->
             val marker = Marker(points[i])
             if (located.size > 1) marker.captionText = "${i + 1}"
+            if (focus != null && r.id == focus.id) {
+                marker.iconTintColor = AColor.parseColor("#C8553D")
+                marker.zIndex = 10
+                marker.captionTextSize = 16f
+            }
             marker.onClickListener = Overlay.OnClickListener { onMarkerClick(r); true }
             marker.map = map
             overlays += marker
@@ -159,7 +165,11 @@ fun NaverMapBox(
             path.map = map
             overlays += path
         }
+        val f = focus?.takeIf { it.hasLocation }
         when {
+            f != null -> map.moveCamera(
+                CameraUpdate.scrollAndZoomTo(LatLng(f.lat!!, f.lng!!), 16.0).animate(com.naver.maps.map.CameraAnimation.Easing)
+            )
             points.size == 1 -> map.moveCamera(CameraUpdate.scrollAndZoomTo(points[0], 14.5))
             points.size > 1 -> map.moveCamera(CameraUpdate.fitBounds(LatLngBounds.from(points), 120))
         }

@@ -27,6 +27,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.IconButton
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -60,6 +63,7 @@ fun HomeScreen(
     onCamera: () -> Unit,
     onGallery: () -> Unit,
     onOpen: (String) -> Unit,
+    onSettings: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -67,12 +71,19 @@ fun HomeScreen(
     var selectedDay by rememberSaveable { mutableStateOf<String?>(null) }
     val day = selectedDay?.takeIf { it in days } ?: days.firstOrNull()
     val dayRecords = records.filter { it.day == day }
+    // 목록에서 고른 건: 위쪽 지도에 위치 표시. 한 번 더 누르거나 '상세 보기'로 상세 화면
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selected = dayRecords.find { it.id == selectedId }
+    val listState = rememberLazyListState()
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("출장 사진") },
-                actions = { ShareMenuButton(dayRecords, withLabel = true) }
+                actions = {
+                    ShareMenuButton(dayRecords, withLabel = true)
+                    IconButton(onSettings) { Icon(Icons.Default.Settings, "설정") }
+                }
             )
         },
         floatingActionButton = {
@@ -106,32 +117,37 @@ fun HomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(days) { d ->
-                    FilterChip(selected = d == day, onClick = { selectedDay = d }, label = { Text(d) })
+                    FilterChip(selected = d == day, onClick = { selectedDay = d; selectedId = null }, label = { Text(d) })
                 }
             }
             NaverMapBox(
-                dayRecords, Modifier.fillMaxWidth().height(260.dp),
-                onMarkerClick = { onOpen(it.id) }
+                dayRecords, Modifier.fillMaxWidth().height(180.dp),
+                focus = selected,
+                onMarkerClick = { m ->
+                    selectedId = m.id
+                    val idx = dayRecords.indexOfFirst { it.id == m.id }
+                    if (idx >= 0) scope.launch { listState.animateScrollToItem(idx) }
+                }
             )
             Text(
                 "${day} · ${dayRecords.size}개 지점",
                 Modifier.padding(12.dp), style = MaterialTheme.typography.titleSmall
             )
-            LazyColumn(contentPadding = PaddingValues(bottom = 96.dp)) {
+            LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
                 itemsIndexed(dayRecords, key = { _, r -> r.id }) { i, r ->
-                    // 사진을 크게: 근경·원경을 나란히 보여 들어가지 않아도 어떤 건인지 알 수 있게
+                    // 제목을 사진 위에 두어 어느 사진이 어느 건인지 바로 알 수 있게
+                    val isSel = r.id == selectedId
                     Column(
-                        Modifier.fillMaxWidth().clickable { onOpen(r.id) }.padding(horizontal = 12.dp, vertical = 10.dp)
+                        Modifier.fillMaxWidth()
+                            .background(if (isSel) Color(0xFFFFF4EC) else Color.Transparent)
+                            .clickable { if (isSel) onOpen(r.id) else selectedId = r.id }
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
-                        Row(Modifier.fillMaxWidth().height(170.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PhotoImage(r.nearShown, Modifier.weight(1f).fillMaxHeight().frame(), maxDim = 700)
-                            if (r.farShown != null) PhotoImage(r.farShown, Modifier.weight(1f).fillMaxHeight().frame(), maxDim = 700)
-                        }
-                        Spacer(Modifier.height(8.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 "${i + 1}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(AppColors.Navy)
+                                modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                                    .background(if (isSel) AppColors.Accent else AppColors.Navy)
                                     .padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                             Spacer(Modifier.width(8.dp))
@@ -144,7 +160,16 @@ fun HomeScreen(
                         }
                         Text(
                             r.address.ifBlank { "위치 미상" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            fontSize = 13.sp, color = AppColors.SubText, modifier = Modifier.padding(top = 2.dp),
+                            fontSize = 13.sp, color = AppColors.SubText, modifier = Modifier.padding(top = 2.dp, bottom = 6.dp),
+                        )
+                        Row(Modifier.fillMaxWidth().height(170.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PhotoImage(r.nearShown, Modifier.weight(1f).fillMaxHeight().frame(), maxDim = 700)
+                            if (r.farShown != null) PhotoImage(r.farShown, Modifier.weight(1f).fillMaxHeight().frame(), maxDim = 700)
+                        }
+                        if (isSel) Text(
+                            "지도에 표시됨 · 한 번 더 누르면 상세 보기 ›",
+                            Modifier.fillMaxWidth().padding(top = 6.dp).clickable { onOpen(r.id) },
+                            fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppColors.Accent,
                         )
                     }
                     HorizontalDivider()

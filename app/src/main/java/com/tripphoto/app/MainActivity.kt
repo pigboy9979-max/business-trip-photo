@@ -49,6 +49,7 @@ private sealed interface Screen {
     data object Home : Screen
     data object Camera : Screen
     data object Gallery : Screen
+    data object Settings : Screen
     data class Detail(val id: String) : Screen
 }
 
@@ -79,7 +80,9 @@ private fun App(repo: RecordRepository) {
             onCamera = { screen = Screen.Camera },
             onGallery = { screen = Screen.Gallery },
             onOpen = { screen = Screen.Detail(it) },
+            onSettings = { screen = Screen.Settings },
         )
+        Screen.Settings -> SettingsScreen(onBack = { screen = Screen.Home })
         Screen.Gallery -> GalleryImport(
             repo = repo,
             onBack = { screen = Screen.Home },

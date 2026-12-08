@@ -79,6 +79,13 @@ object WorkOrder {
         )
     }
 
+    /** 설정 화면에서 기본 정보만 저장 */
+    fun saveBasic(context: Context, s: Settings) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("title", s.title).putString("contractor", s.contractor)
+            .putString("issuer", s.issuer).putString("manager", s.manager).apply()
+    }
+
     fun saveSettings(context: Context, s: Settings, number: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("title", s.title).putString("contractor", s.contractor)
@@ -109,9 +116,7 @@ object WorkOrder {
             }
             val dir = File(context.cacheDir, "reports").apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
-            val day = SimpleDateFormat("yyyyMMdd_HHmm", Locale.KOREA).format(java.util.Date())
-            val no = header.number.ifBlank { "0" }
-            val f = File(dir, "작업지시서_제${no}호_$day.hwpx")
+            val f = File(dir, fileName(header))
             context.assets.open("work_order_template.hwpx").use { tin ->
                 f.outputStream().use { HwpxBuilder.build(tin, it, header, items) }
             }
@@ -157,12 +162,39 @@ object WorkOrder {
         }
     }
 
-    fun share(context: Context, file: File) {
+    /** 파일 이름: 공사명_작업지시서_제N호_날짜_시공사.hwpx (파일 이름에 못 쓰는 글자는 뺌) */
+    fun fileName(h: HwpxBuilder.Header): String {
+        fun clean(s: String) = s.replace(Regex("""[\\/:*?"<>|\n\r\t]"""), " ").replace(Regex("\\s+"), " ").trim()
+        val parts = listOf(
+            clean(h.title), "작업지시서",
+            if (h.number.isBlank()) "" else "제${h.number}호",
+            h.date.replace("-", ""), clean(h.contractor),
+        ).filter { it.isNotBlank() }
+        return parts.joinToString("_").take(150) + ".hwpx"
+    }
+
+    /** 밴드 게시물에 함께 붙는 글 */
+    fun postText(h: HwpxBuilder.Header, records: List<Record>): String = buildString {
+        append("[${h.title}] 작업지시서")
+        if (h.number.isNotBlank()) append(" 제${h.number}호")
+        append("\n")
+        append("지시일자: ${h.date}\n")
+        if (h.period.isNotBlank()) append("작업기간: ${h.period}\n")
+        if (h.contractor.isNotBlank()) append("계약상대자: ${h.contractor}\n")
+        append("작업지시 내역 (${records.size}건)\n")
+        records.forEachIndexed { i, r ->
+            append("${i + 1}. ${HwpxBuilder.jibun(r.address).ifBlank { "위치 미상" }} - ${r.note.ifBlank { "(내용 없음)" }}\n")
+        }
+        append("※ 첨부 한글 파일(위치도 및 현장사진 포함)을 확인해 주세요.")
+    }
+
+    fun share(context: Context, file: File, title: String = file.nameWithoutExtension, text: String? = null) {
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = MIME
             putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
+            putExtra(Intent.EXTRA_SUBJECT, title)
+            text?.let { putExtra(Intent.EXTRA_TEXT, it) }
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "작업지시서 보내기 (밴드 선택)"))
@@ -232,7 +264,7 @@ fun ShareMenuButton(records: List<Record>, withLabel: Boolean) {
                         val f = WorkOrder.create(context, chosen, header)
                         if (WorkOrder.saveToDownloads(context, f))
                             Toast.makeText(context, "'다운로드/출장사진' 폴더에도 저장됨", Toast.LENGTH_SHORT).show()
-                        WorkOrder.share(context, f)
+                        WorkOrder.share(context, f, "${header.title} 작업지시서", WorkOrder.postText(header, chosen))
                     } catch (e: Exception) {
                         Toast.makeText(context, "작업지시서 만들기 실패: ${e.message}", Toast.LENGTH_LONG).show()
                     } finally {
