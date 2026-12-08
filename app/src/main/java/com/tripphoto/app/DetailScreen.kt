@@ -32,6 +32,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -85,6 +89,7 @@ fun DetailScreen(
     repo: RecordRepository,
     onBack: () -> Unit,
 ) {
+    val context = LocalContext.current
     val startDay = remember(startId) { allRecords.find { it.id == startId }?.day }
     val list = allRecords.filter { it.day == startDay }
     if (list.isEmpty()) {
@@ -97,6 +102,8 @@ fun DetailScreen(
     var editingId by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var fullPhoto by remember { mutableStateOf<String?>(null) }
+    var moreMenu by remember { mutableStateOf(false) }
+    var splitting by remember { mutableStateOf<String?>(null) }
 
     val editing = editingId?.let { id -> list.find { it.id == id } }
     if (editing != null) {
@@ -109,20 +116,10 @@ fun DetailScreen(
             initial = record,
             onCancel = { editingId = null },
             onSave = { m, _ ->
-                // 표시 사진을 새로 만들었으면 예전 표시 사진은 지움 (원본은 유지)
-                if (record.nearMarked != m.nearMarked) record.nearMarked?.let { File(it).delete() }
-                if (record.farMarked != m.farMarked) record.farMarked?.let { File(it).delete() }
                 val latest = repo.get(record.id) ?: record
-                repo.upsert(
-                    latest.copy(
-                        address = m.address, note = m.title, tags = m.tags, customTag = m.customTag,
-                        lat = m.lat, lng = m.lng,
-                        accuracy = if (m.lat == record.lat && m.lng == record.lng) record.accuracy else null,
-                        detail = m.detail, nearArrows = m.nearArrows, farArrows = m.farArrows,
-                        nearMeasures = m.nearMeasures, farMeasures = m.farMeasures,
-                        nearMarked = m.nearMarked, farMarked = m.farMarked,
-                    )
-                )
+                val updated = m.applyTo(latest)
+                repo.upsert(updated)
+                repo.deleteUnused(latest, updated)   // 바꾼 사진·예전 표시 사진 정리
                 editingId = null
             },
         )
@@ -143,6 +140,15 @@ fun DetailScreen(
                     IconButton({ editingId = current.id }) { Icon(Icons.Default.Edit, "메모 수정") }
                     ShareMenuButton(listOf(current), withLabel = false)
                     IconButton({ confirmDelete = true }) { Icon(Icons.Default.Delete, "삭제") }
+                    Box {
+                        IconButton({ moreMenu = true }) { Icon(Icons.Default.MoreVert, "더 보기") }
+                        DropdownMenu(moreMenu, { moreMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text("이 건 나누기") },
+                                onClick = { moreMenu = false; splitting = current.id },
+                            )
+                        }
+                    }
                 }
             )
         }
@@ -175,6 +181,17 @@ fun DetailScreen(
     }
 
     fullPhoto?.let { path -> ZoomPhotoDialog(path) { fullPhoto = null } }
+
+    splitting?.let { id -> list.find { it.id == id } }?.let { r ->
+        SplitDialog(r, onDismiss = { splitting = null }) { picked ->
+            splitting = null
+            val created = repo.split(r.id, picked)
+            Toast.makeText(
+                context, if (created != null) "새 건으로 나눴어요 (목록에서 바로 다음 건)" else "나눌 사진을 골라 주세요",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -240,21 +257,15 @@ private fun DetailBody(record: Record, repo: RecordRepository, onPhoto: (String)
             Text(record.detail, fontSize = 15.sp, color = Color(0xFF1F2933))
         }
         Spacer(Modifier.height(12.dp))
-        Row {
-            Column(Modifier.weight(1f)) {
-                Text("근경", style = MaterialTheme.typography.labelMedium)
-                PhotoImage(
-                    record.nearShown,
-                    Modifier.fillMaxWidth().aspectRatio(3f / 4f).frame().clickable { onPhoto(record.nearShown) }
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text("원경", style = MaterialTheme.typography.labelMedium)
-                PhotoImage(
-                    record.farShown,
-                    Modifier.fillMaxWidth().aspectRatio(3f / 4f).frame().clickable { record.farShown?.let(onPhoto) }
-                )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            record.slots.forEach { (label, path) ->
+                Column(Modifier.weight(1f)) {
+                    Text(label, style = MaterialTheme.typography.labelMedium)
+                    PhotoImage(
+                        path,
+                        Modifier.fillMaxWidth().aspectRatio(3f / 4f).frame().clickable { path?.let(onPhoto) }
+                    )
+                }
             }
         }
 
@@ -314,6 +325,47 @@ private fun DetailBody(record: Record, repo: RecordRepository, onPhoto: (String)
             dismissButton = { TextButton({ removeExtra = null }) { Text("취소") } },
         )
     }
+}
+
+/** 나누기: 새 건으로 옮길 사진 고르기 (남는 사진이 하나는 있어야 함) */
+@Composable
+private fun SplitDialog(record: Record, onDismiss: () -> Unit, onSplit: (List<String>) -> Unit) {
+    val photos = record.shownPhotos
+    val picked = remember { mutableStateListOf<String>() }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("이 건 나누기") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("새 건으로 옮길 사진을 고르세요. 위치·제목·메모는 그대로 복사돼요.", fontSize = 13.sp, color = AppColors.SubText)
+                photos.chunked(3).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (k in 0 until 3) {
+                            val p = row.getOrNull(k)
+                            if (p == null) Spacer(Modifier.weight(1f))
+                            else Box(
+                                Modifier.weight(1f).aspectRatio(1f).frame()
+                                    .clickable { if (p in picked) picked.remove(p) else picked.add(p) }
+                            ) {
+                                PhotoImage(p, Modifier.fillMaxSize(), maxDim = 300)
+                                if (p in picked) Box(
+                                    Modifier.fillMaxSize().background(Color(0x88C8553D)),
+                                    contentAlignment = Alignment.Center,
+                                ) { Text("✓", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold) }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = picked.isNotEmpty() && picked.size < photos.size,
+                onClick = { onSplit(picked.toList()) },
+            ) { Text("나누기 (${picked.size}장)") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("취소") } },
+    )
 }
 
 /** 사진 전체 화면: 두 손가락으로 확대·이동, 두 번 탭하면 확대/원래대로 */

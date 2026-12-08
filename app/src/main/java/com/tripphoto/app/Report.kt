@@ -149,10 +149,14 @@ object Report {
 
         // 근경 / 원경 (화살표 표시한 사진이 있으면 그것을 사용)
         val gap = 10f
-        val photoW = (W - 2 * M - gap) / 2
-        val photoH = if (r.detail.isNotBlank()) 255f else 290f
-        photo(c, r.nearShown, RectF(M, y, M + photoW, y + photoH), "근경")
-        photo(c, r.farShown, RectF(M + photoW + gap, y, W - M, y + photoH), "원경")
+        val slots = r.slots
+        val n = slots.size
+        val photoW = (W - 2 * M - gap * (n - 1)) / n
+        val photoH = (if (r.detail.isNotBlank()) 255f else 290f) * (if (n >= 3) 0.8f else 1f)
+        slots.forEachIndexed { k, (label, path) ->
+            val x = M + k * (photoW + gap)
+            photo(c, path, RectF(x, y, x + photoW, y + photoH), label)
+        }
         y += photoH + 14
 
         // 위치도

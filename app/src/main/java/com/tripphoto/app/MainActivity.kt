@@ -81,6 +81,7 @@ private fun App(repo: RecordRepository) {
             onGallery = { screen = Screen.Gallery },
             onOpen = { screen = Screen.Detail(it) },
             onSettings = { screen = Screen.Settings },
+            repo = repo,
         )
         Screen.Settings -> SettingsScreen(onBack = { screen = Screen.Home })
         Screen.Gallery -> GalleryImport(

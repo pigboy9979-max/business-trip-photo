@@ -96,18 +96,16 @@ fun GalleryImport(
         showContinue = false,
         onCancel = { cur.near.delete(); cur.far?.delete(); onBack() },
         onSave = { m, _ ->
-            val r = Record(
+            val base = Record(
                 id = UUID.randomUUID().toString(),
                 time = cur.time,
-                lat = m.lat, lng = m.lng, accuracy = null,
-                address = m.address, note = m.title,
+                lat = cur.lat, lng = cur.lng, accuracy = null,
+                address = "", note = "",
                 nearPath = cur.near.path, farPath = cur.far?.path,
-                tags = m.tags, customTag = m.customTag, detail = m.detail,
-                nearArrows = m.nearArrows, farArrows = m.farArrows,
-                    nearMeasures = m.nearMeasures, farMeasures = m.farMeasures,
-                nearMarked = m.nearMarked, farMarked = m.farMarked,
             )
+            val r = m.applyTo(base)
             repo.upsert(r)
+            repo.deleteUnused(base, r)
             onOpenRecord(r.id)
         },
     )

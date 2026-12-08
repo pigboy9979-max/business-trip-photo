@@ -83,6 +83,10 @@ data class Record(
     val nearMarked: String? = null,  // 화살표를 그린 사진 (없으면 원본 사용)
     val farMarked: String? = null,
     val extraPaths: List<String> = emptyList(),   // 원경·근경 외 추가 사진
+    val midPath: String? = null,                  // 가운데 사진 (예: 전/중/후 의 '중')
+    val nearLabel: String = "근경",               // 사진 제목 (예: 근경/원경, 전/후, 전/중/후)
+    val midLabel: String = "중",
+    val farLabel: String = "원경",
 ) {
     val hasLocation get() = lat != null && lng != null
     val day: String get() = DAY.format(Date(time))
@@ -90,6 +94,20 @@ data class Record(
     val dateTimeText: String get() = DATETIME.format(Date(time))
     val nearShown: String get() = nearMarked ?: nearPath
     val farShown: String? get() = farMarked ?: farPath
+
+    /** 화면·보고서에 보이는 순서의 사진 칸: (제목, 사진) */
+    val slots: List<Pair<String, String?>>
+        get() = listOf(nearLabel to nearShown) +
+            (if (midPath != null) listOf(midLabel to midPath) else emptyList()) +
+            listOf(farLabel to farShown)
+
+    /** 이 기록이 쓰는 모든 사진 파일 */
+    val allFiles: List<String>
+        get() = listOfNotNull(nearPath, farPath, midPath, nearMarked, farMarked) + extraPaths
+
+    /** 보이는 사진 전부 (칸 순서 + 추가 사진) */
+    val shownPhotos: List<String>
+        get() = slots.mapNotNull { it.second } + extraPaths
 
     fun toJson() = JSONObject().apply {
         put("id", id); put("time", time)
@@ -102,6 +120,8 @@ data class Record(
         put("nearMeasures", Measure.listToJson(nearMeasures)); put("farMeasures", Measure.listToJson(farMeasures))
         put("nearMarked", nearMarked ?: JSONObject.NULL); put("farMarked", farMarked ?: JSONObject.NULL)
         put("extraPaths", JSONArray(extraPaths))
+        put("midPath", midPath ?: JSONObject.NULL)
+        put("nearLabel", nearLabel); put("midLabel", midLabel); put("farLabel", farLabel)
     }
 
     companion object {
@@ -129,6 +149,10 @@ data class Record(
             nearMarked = if (o.isNull("nearMarked") || !o.has("nearMarked")) null else o.getString("nearMarked"),
             farMarked = if (o.isNull("farMarked") || !o.has("farMarked")) null else o.getString("farMarked"),
             extraPaths = o.optJSONArray("extraPaths")?.let { a -> (0 until a.length()).map { a.getString(it) } } ?: emptyList(),
+            midPath = if (!o.has("midPath") || o.isNull("midPath")) null else o.getString("midPath"),
+            nearLabel = o.optString("nearLabel").ifBlank { "근경" },
+            midLabel = o.optString("midLabel").ifBlank { "중" },
+            farLabel = o.optString("farLabel").ifBlank { "원경" },
         )
     }
 }
@@ -154,9 +178,68 @@ class RecordRepository private constructor(context: Context) {
     @Synchronized
     fun delete(id: String) {
         val r = get(id) ?: return
-        (listOfNotNull(r.nearPath, r.farPath, r.nearMarked, r.farMarked) + r.extraPaths).forEach { File(it).delete() }
+        r.allFiles.forEach { File(it).delete() }
         _records.value = _records.value.filter { it.id != id }
         save()
+    }
+
+    /** 바꾼 뒤 더 이상 쓰지 않는 예전 사진 파일 지우기 */
+    fun deleteUnused(old: Record, new: Record) {
+        (old.allFiles - new.allFiles.toSet()).forEach { File(it).delete() }
+    }
+
+    /**
+     * 여러 건을 첫 건으로 합치기: 다른 건의 사진은 첫 건의 추가 사진으로 옮기고,
+     * 제목·메모는 이어 붙임. 표시한(화살표) 사진은 표시된 그대로 옮김.
+     */
+    @Synchronized
+    fun merge(ids: List<String>): Record? {
+        val list = ids.mapNotNull { get(it) }.sortedBy { it.time }
+        if (list.size < 2) return list.firstOrNull()
+        val base = list.first()
+        val others = list.drop(1)
+        val moved = others.flatMap { it.shownPhotos }
+        val merged = base.copy(
+            extraPaths = base.extraPaths + moved,
+            note = (listOf(base.note) + others.map { it.note }).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+            tags = (base.tags + others.flatMap { it.tags }).distinct(),
+            detail = (listOf(base.detail) + others.map { it.detail }).filter { it.isNotBlank() }.joinToString("\n"),
+        )
+        others.forEach { o -> (o.allFiles - moved.toSet()).forEach { File(it).delete() } }
+        _records.value = _records.value.filter { r -> others.none { it.id == r.id } }
+        upsert(merged)
+        return merged
+    }
+
+    /**
+     * 한 건 나누기: 고른 사진들로 새 건을 만들고 원래 건에서는 뺌.
+     * 원래 건의 사진 칸이 바뀌면 표시(화살표)는 사진에 그려진 그대로 남김.
+     */
+    @Synchronized
+    fun split(id: String, picked: List<String>): Record? {
+        val r = get(id) ?: return null
+        val all = r.shownPhotos
+        val take = all.filter { it in picked }
+        val keep = all.filter { it !in picked }
+        if (take.isEmpty() || keep.isEmpty()) return null
+        val slotsUnchanged = take.all { it in r.extraPaths }
+        val kept = if (slotsUnchanged) r.copy(extraPaths = r.extraPaths - take.toSet())
+        else r.copy(
+            nearPath = keep[0], midPath = null, farPath = keep.getOrNull(1),
+            extraPaths = keep.drop(2), nearMarked = null, farMarked = null,
+            nearArrows = emptyList(), farArrows = emptyList(), nearMeasures = emptyList(), farMeasures = emptyList(),
+        )
+        val created = r.copy(
+            id = java.util.UUID.randomUUID().toString(), time = r.time + 1,
+            nearPath = take[0], midPath = null, farPath = take.getOrNull(1), extraPaths = take.drop(2),
+            nearMarked = null, farMarked = null,
+            nearArrows = emptyList(), farArrows = emptyList(), nearMeasures = emptyList(), farMeasures = emptyList(),
+        )
+        // 표시 사진으로 바꿔 쓴 경우, 쓰지 않게 된 원본 파일 정리
+        (r.allFiles - kept.allFiles.toSet() - created.allFiles.toSet()).forEach { File(it).delete() }
+        upsert(kept)
+        upsert(created)
+        return created
     }
 
     private fun load(): List<Record> = try {

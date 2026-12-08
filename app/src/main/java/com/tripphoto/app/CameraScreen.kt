@@ -180,32 +180,21 @@ fun CameraScreen(
                 current.near.delete(); current.far?.delete(); shot = null
             },
             onSave = { m, keepShooting ->
-                val r = Record(
+                val base = Record(
                     id = UUID.randomUUID().toString(),
                     time = current.time,
-                    lat = m.lat,
-                    lng = m.lng,
-                    accuracy = if (m.lat == current.location?.latitude) current.location?.accuracy else null,
-                    address = m.address,
-                    note = m.title,
-                    nearPath = current.near.path,
-                    farPath = current.far?.path,
-                    tags = m.tags,
-                    customTag = m.customTag,
-                    detail = m.detail,
-                    nearArrows = m.nearArrows,
-                    farArrows = m.farArrows,
-                    nearMeasures = m.nearMeasures, farMeasures = m.farMeasures,
-                    nearMarked = m.nearMarked,
-                    farMarked = m.farMarked,
+                    lat = current.location?.latitude, lng = current.location?.longitude,
+                    accuracy = current.location?.accuracy,
+                    address = "", note = "",
+                    nearPath = current.near.path, farPath = current.far?.path,
                 )
+                val r = m.applyTo(base)
                 repo.upsert(r)
-                // 휴대폰 갤러리에도 원본 사진(근경·원경)을 남김
+                repo.deleteUnused(base, r)   // 바꾸기로 대신한 촬영 사진은 지움
+                // 휴대폰 갤러리에도 원본 사진을 남김 (1MB 이하로 줄여서)
+                val fresh = listOf(current.near.path, current.far?.path).filter { it != null && it in r.allFiles }
                 scope.launch(Dispatchers.IO) {
-                    PhotoFiles.shrink(current.near)               // 1MB 이하로
-                    current.far?.let { PhotoFiles.shrink(it) }
-                    PhotoFiles.saveOriginal(context, current.near)
-                    current.far?.let { PhotoFiles.saveOriginal(context, it) }
+                    fresh.forEach { p -> val f = File(p!!); PhotoFiles.shrink(f); PhotoFiles.saveOriginal(context, f) }
                 }
                 shot = null
                 if (!keepShooting) onOpenRecord(r.id)

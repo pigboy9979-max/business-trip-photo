@@ -35,9 +35,8 @@ object HwpxBuilder {
         val length: String,     // 연장(m), 없으면 ""
         val memo: String,       // 사진 아래 설명
         val map: ByteArray?,    // JPG
-        val far: ByteArray?,    // 원경 JPG (왼쪽)
-        val near: ByteArray?,   // 근경 JPG (오른쪽)
-        val extras: List<ByteArray> = emptyList(),
+        /** 사진들 (앞 두 장은 위치도 아래 현장사진 칸, 나머지는 두 장씩 이어서) */
+        val photos: List<ByteArray> = emptyList(),
     )
 
     /** 빈 줄 포함 최소 줄 수 (1쪽 아래가 2쪽으로 밀리지 않게 여유를 둠) */
@@ -65,7 +64,7 @@ object HwpxBuilder {
         // 줄 높이를 바꿀 수 있게 (양식의 줄 높이 2747 → 자리표시)
         val rowTpl = text("tpl/row.xml").replace("height=\"$ROW_H\"", "height=\"{{RH}}\"")
         val blockTpl = text("tpl/block.xml")
-        val extraTpl = text("tpl/extra.xml")
+        val extraTpl = text("tpl/extra.xml").replace("추가 사진(", "현장사진 계속(")
         val picTpl = text("tpl/pic.xml")
 
         val images = mutableListOf<Pair<String, ByteArray>>()   // id → jpg
@@ -107,11 +106,11 @@ object HwpxBuilder {
                     "PB" to if (i == 0) "0" else "1", "TID" to "${tid++}",
                     "LOC" to it.loc, "MEMO" to it.memo,
                     "PIC_MAP" to pic(it.map, MAP_W, MAP_H),
-                    "PIC_A" to pic(it.far, PHOTO_W, PHOTO_H),
-                    "PIC_B" to pic(it.near, PHOTO_W, PHOTO_H),
+                    "PIC_A" to pic(it.photos.getOrNull(0), PHOTO_W, PHOTO_H),
+                    "PIC_B" to pic(it.photos.getOrNull(1), PHOTO_W, PHOTO_H),
                 )
             )
-            it.extras.chunked(2).forEach { two ->
+            it.photos.drop(2).chunked(2).forEach { two ->
                 blocks.append(
                     fill(
                         extraTpl, setOf("PB", "TID", "PIC_A", "PIC_B"),

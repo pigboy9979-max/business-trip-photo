@@ -109,9 +109,8 @@ object WorkOrder {
                     memo = r.detail.ifBlank { r.note },
                     map = if (r.hasLocation) Report.staticMap(listOf(r), 1600, 1600 * HwpxBuilder.MAP_H / HwpxBuilder.MAP_W)
                         ?.let { boxJpg(it, HwpxBuilder.MAP_W, HwpxBuilder.MAP_H, crop = true) } else null,
-                    far = r.farShown?.let { photoJpg(it) },
-                    near = photoJpg(r.nearShown),
-                    extras = r.extraPaths.mapNotNull { photoJpg(it) },
+                    photos = r.slots.mapNotNull { (label, path) -> path?.let { photoJpg(it, label) } } +
+                        r.extraPaths.mapNotNull { photoJpg(it, null) },
                 )
             }
             val dir = File(context.cacheDir, "reports").apply { mkdirs() }
@@ -123,13 +122,13 @@ object WorkOrder {
             f
         }
 
-    private fun photoJpg(path: String): ByteArray? {
+    private fun photoJpg(path: String, label: String?): ByteArray? {
         val bmp = loadBitmap(path, 1600) ?: return null
-        return boxJpg(bmp, HwpxBuilder.PHOTO_W, HwpxBuilder.PHOTO_H, crop = false).also { bmp.recycle() }
+        return boxJpg(bmp, HwpxBuilder.PHOTO_W, HwpxBuilder.PHOTO_H, crop = false, label = label).also { bmp.recycle() }
     }
 
     /** 칸 비율에 맞춘 그림으로 만들어 JPG 로 (crop=false 면 흰 여백을 두고 전체가 보이게) */
-    private fun boxJpg(src: Bitmap, boxW: Int, boxH: Int, crop: Boolean): ByteArray {
+    private fun boxJpg(src: Bitmap, boxW: Int, boxH: Int, crop: Boolean, label: String? = null): ByteArray {
         val outW = 1400
         val outH = (outW.toLong() * boxH / boxW).toInt()
         val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
@@ -139,6 +138,17 @@ object WorkOrder {
         else minOf(outW.toFloat() / src.width, outH.toFloat() / src.height)
         val w = src.width * scale; val h = src.height * scale
         c.drawBitmap(src, null, RectF((outW - w) / 2, (outH - h) / 2, (outW + w) / 2, (outH + h) / 2), Paint(Paint.FILTER_BITMAP_FLAG))
+        // 사진 제목(예: 근경·원경, 전·후)을 왼쪽 위에 표시
+        if (!label.isNullOrBlank()) {
+            val tp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = AColor.WHITE; textSize = 56f; typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AColor.argb(200, 0x22, 0x39, 0x5A) }
+            val left = (outW - w) / 2 + 16f; val top = (outH - h) / 2 + 16f
+            val tw = tp.measureText(label)
+            c.drawRoundRect(RectF(left, top, left + tw + 40f, top + 80f), 14f, 14f, bg)
+            c.drawText(label, left + 20f, top + 58f, tp)
+        }
         val bos = ByteArrayOutputStream()
         out.compress(Bitmap.CompressFormat.JPEG, 85, bos)
         out.recycle()

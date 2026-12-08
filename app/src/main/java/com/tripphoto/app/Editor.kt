@@ -1,5 +1,14 @@
 package com.tripphoto.app
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -88,8 +97,41 @@ data class MemoResult(
     val farMarked: String?,
     val lat: Double?,
     val lng: Double?,
+    val nearPath: String,
+    val farPath: String?,
+    val midPath: String?,
+    val labels: List<String>,          // 사진 제목 2개 또는 3개
+    val extraAdd: List<String>,        // 칸 수를 줄여 추가 사진으로 옮길 사진
 ) {
     val title: String get() = WorkItems.title(tags, customTag)
+
+    /** 입력 결과를 기록에 반영 */
+    fun applyTo(r: Record): Record = r.copy(
+        address = address, note = title, tags = tags, customTag = customTag, detail = detail,
+        lat = lat, lng = lng,
+        accuracy = if (lat == r.lat && lng == r.lng) r.accuracy else null,
+        nearArrows = nearArrows, farArrows = farArrows, nearMeasures = nearMeasures, farMeasures = farMeasures,
+        nearMarked = nearMarked, farMarked = farMarked,
+        nearPath = nearPath, farPath = farPath, midPath = midPath,
+        nearLabel = labels.getOrElse(0) { "근경" },
+        midLabel = if (labels.size >= 3) labels[1] else r.midLabel,
+        farLabel = labels.last(),
+        extraPaths = r.extraPaths + extraAdd,
+    )
+}
+
+/** 사진 제목 묶음 (자주 쓰는 것) */
+object PhotoLabels {
+    val presets: List<List<String>> = listOf(listOf("근경", "원경"), listOf("전", "후"), listOf("전", "중", "후"))
+
+    fun last(context: android.content.Context): List<String> =
+        context.getSharedPreferences("labels", android.content.Context.MODE_PRIVATE).getString("last", null)
+            ?.split("|")?.filter { it.isNotBlank() }?.takeIf { it.size in 2..3 } ?: presets[0]
+
+    fun remember(context: android.content.Context, labels: List<String>) {
+        context.getSharedPreferences("labels", android.content.Context.MODE_PRIVATE).edit()
+            .putString("last", labels.joinToString("|")).apply()
+    }
 }
 
 private val CardShape = RoundedCornerShape(12.dp)
@@ -143,15 +185,72 @@ fun MemoEditor(
     var nearMarked by remember { mutableStateOf(initial?.nearMarked) }
     var farMarked by remember { mutableStateOf(initial?.farMarked) }
     val createdFiles = remember { mutableListOf<File>() }
+    // 사진 칸: 바꾸기(다시 찍기·갤러리) 가능
+    var nearP by remember { mutableStateOf(nearPath) }
+    var farP by remember { mutableStateOf(farPath) }
+    var midP by remember { mutableStateOf(initial?.midPath) }
+    var labels by remember {
+        mutableStateOf(
+            initial?.let { r -> if (r.midPath != null) listOf(r.nearLabel, r.midLabel, r.farLabel) else listOf(r.nearLabel, r.farLabel) }
+                ?: PhotoLabels.last(context)
+        )
+    }
+    var replacing by remember { mutableStateOf<String?>(null) }    // 바꿀 칸: near / mid / far
+    var replaceMenu by remember { mutableStateOf<String?>(null) }
+    var customLabels by remember { mutableStateOf(false) }
+    var pendingShot by remember { mutableStateOf<File?>(null) }
+    val photoDir = remember { File(context.filesDir, "photos").apply { mkdirs() } }
+
+    fun setSlot(which: String, f: File) {
+        createdFiles += f
+        when (which) {
+            "near" -> { nearP = f.path; nearArrows = emptyList(); nearMeasures = emptyList(); nearMarked = null }
+            "far" -> { farP = f.path; farArrows = emptyList(); farMeasures = emptyList(); farMarked = null }
+            else -> midP = f.path
+        }
+    }
+    val takePhoto = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val f = pendingShot; val which = replacing
+        pendingShot = null; replacing = null
+        if (f == null || which == null) return@rememberLauncherForActivityResult
+        if (!ok || f.length() == 0L) { f.delete(); return@rememberLauncherForActivityResult }
+        scope.launch {
+            withContext(Dispatchers.IO) { PhotoFiles.shrink(f); PhotoFiles.saveOriginal(context, f) }
+            setSlot(which, f)
+        }
+    }
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        val which = replacing
+        replacing = null
+        if (uri == null || which == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val f = withContext(Dispatchers.IO) {
+                try {
+                    val out = File(photoDir, "${which}_${System.currentTimeMillis()}.jpg")
+                    context.contentResolver.openInputStream(uri)?.use { i -> out.outputStream().use { i.copyTo(it) } }
+                    if (out.length() > 0) { PhotoFiles.shrink(out); out } else { out.delete(); null }
+                } catch (e: Exception) { null }
+            }
+            if (f != null) setSlot(which, f)
+        }
+    }
     var editing by remember { mutableStateOf<String?>(null) }
     var rendering by remember { mutableStateOf(false) }
     var pickingLocation by remember { mutableStateOf(false) }
     var focus by remember { mutableStateOf("") }   // 지금 입력 중인 칸
 
-    fun result() = MemoResult(
-        address.trim(), WorkItems.all.filter { it in selected }, custom.trim(), detail.trim(),
-        nearArrows, farArrows, nearMeasures, farMeasures, nearMarked, farMarked, lat, lng,
-    )
+    fun result(): MemoResult {
+        val three = labels.size >= 3
+        PhotoLabels.remember(context, labels)
+        return MemoResult(
+            address.trim(), WorkItems.all.filter { it in selected }, custom.trim(), detail.trim(),
+            nearArrows, farArrows, nearMeasures, farMeasures, nearMarked, farMarked, lat, lng,
+            nearPath = nearP, farPath = farP, midPath = if (three) midP else null,
+            labels = labels.map { it.trim().ifBlank { "사진" } },
+            // 3칸 → 2칸으로 줄이면 가운데 사진은 추가 사진으로 옮김 (예전에 있던 것만)
+            extraAdd = if (!three && midP != null && midP == initial?.midPath) listOfNotNull(midP) else emptyList(),
+        )
+    }
     fun cancel() { createdFiles.forEach { it.delete() }; onCancel() }
 
     if (pickingLocation) {
@@ -169,7 +268,7 @@ fun MemoEditor(
 
     val which = editing
     if (which != null) {
-        val src = if (which == "near") nearPath else farPath ?: return
+        val src = if (which == "near") nearP else farP ?: return
         ArrowEditor(
             path = src,
             initial = if (which == "near") nearArrows else farArrows,
@@ -198,6 +297,61 @@ fun MemoEditor(
     val imeOn = WindowInsets.isImeVisible
     val onlyDetail = imeOn && focus == "detail"
     val hideTop = imeOn && (focus == "detail" || focus == "custom")
+    replaceMenu?.let { which ->
+        AlertDialog(
+            onDismissRequest = { replaceMenu = null },
+            title = { Text("사진 바꾸기") },
+            text = { Text("새로 찍거나 갤러리에서 고른 사진으로 바꿔요.") },
+            confirmButton = {
+                TextButton({
+                    replaceMenu = null
+                    replacing = which
+                    val f = File(photoDir, "${which}_${System.currentTimeMillis()}.jpg")
+                    pendingShot = f
+                    takePhoto.launch(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f))
+                }) { Text("촬영") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton({ replaceMenu = null }) { Text("취소") }
+                    TextButton({
+                        replaceMenu = null
+                        replacing = which
+                        pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }) { Text("갤러리") }
+                }
+            },
+        )
+    }
+    if (customLabels) {
+        var three by remember { mutableStateOf(labels.size >= 3) }
+        var a by remember { mutableStateOf(labels[0]) }
+        var b by remember { mutableStateOf(if (labels.size >= 3) labels[1] else "중") }
+        var c by remember { mutableStateOf(labels.last()) }
+        AlertDialog(
+            onDismissRequest = { customLabels = false },
+            title = { Text("사진 제목 직접 정하기") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LabelChip("2칸", !three) { three = false }
+                        LabelChip("3칸", three) { three = true }
+                    }
+                    OutlinedTextField(a, { a = it }, singleLine = true, label = { Text("첫째 사진") })
+                    if (three) OutlinedTextField(b, { b = it }, singleLine = true, label = { Text("둘째 사진") })
+                    OutlinedTextField(c, { c = it }, singleLine = true, label = { Text(if (three) "셋째 사진" else "둘째 사진") })
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    labels = if (three) listOf(a, b, c).map { it.trim() } else listOf(a, c).map { it.trim() }
+                    customLabels = false
+                }) { Text("적용") }
+            },
+            dismissButton = { TextButton({ customLabels = false }) { Text("취소") } },
+        )
+    }
+
     Column(Modifier.fillMaxSize().background(AppColors.Background).systemBarsPadding().imePadding()) {
         // 상단 바: 흰 바탕 + 남색 글씨
         Row(
@@ -220,10 +374,22 @@ fun MemoEditor(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (!hideTop) {
-            // 근경 / 원경
+            // 사진 칸 (제목은 바꿀 수 있음: 근경/원경, 전/후, 전/중/후)
             Row(Modifier.fillMaxWidth().height(120.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                EditorPhoto(nearMarked ?: nearPath, "근경", Modifier.weight(1f), enabled = !rendering) { editing = "near" }
-                EditorPhoto(farMarked ?: farPath, "원경", Modifier.weight(1f), enabled = farPath != null && !rendering) { editing = "far" }
+                EditorPhoto(nearMarked ?: nearP, labels[0], Modifier.weight(1f), enabled = !rendering,
+                    onReplace = { replaceMenu = "near" }) { editing = "near" }
+                if (labels.size >= 3) EditorPhoto(midP, labels[1], Modifier.weight(1f), enabled = !rendering,
+                    onReplace = { replaceMenu = "mid" }) { replaceMenu = "mid" }
+                EditorPhoto(farMarked ?: farP, labels.last(), Modifier.weight(1f), enabled = !rendering,
+                    onReplace = { replaceMenu = "far" }) { if (farP != null) editing = "far" else replaceMenu = "far" }
+            }
+            // 사진 제목 묶음 고르기
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("사진 제목", fontSize = 12.sp, color = AppColors.SubText)
+                PhotoLabels.presets.forEach { p ->
+                    LabelChip(p.joinToString("/"), labels == p) { labels = p }
+                }
+                LabelChip("직접", labels !in PhotoLabels.presets) { customLabels = true }
             }
             // 안내 문구 (앱에만)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -231,7 +397,7 @@ fun MemoEditor(
                 else Icon(Icons.Outlined.Info, null, Modifier.size(13.dp), tint = Color(0xFF9AA4AF))
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    if (rendering) "화살표 그리는 중…" else "사진을 누르면 화살표를 표시할 수 있어요",
+                    if (rendering) "화살표 그리는 중…" else "사진을 누르면 화살표 표시, '바꾸기'로 다른 사진",
                     fontSize = 11.sp, fontStyle = FontStyle.Italic, color = Color(0xFF9AA4AF),
                 )
             }
@@ -326,15 +492,38 @@ fun MemoEditor(
 }
 
 @Composable
-private fun EditorPhoto(path: String?, label: String, modifier: Modifier, enabled: Boolean, onClick: () -> Unit) {
+private fun EditorPhoto(
+    path: String?, label: String, modifier: Modifier, enabled: Boolean,
+    onReplace: () -> Unit, onClick: () -> Unit,
+) {
     Box(modifier.fillMaxHeight().frame().clickable(enabled = enabled, onClick = onClick)) {
         PhotoImage(path, Modifier.fillMaxSize(), maxDim = 600)
+        if (path == null) Text("+ 사진 넣기", Modifier.align(Alignment.Center), color = AppColors.Navy, fontSize = 12.sp)
         Text(
             label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
             modifier = Modifier.padding(6.dp).clip(RoundedCornerShape(6.dp))
                 .background(Color(0x9922395A)).padding(horizontal = 6.dp, vertical = 2.dp)
         )
+        Text(
+            "바꾸기", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+            modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).clip(RoundedCornerShape(6.dp))
+                .background(Color(0xCCC8553D)).clickable(enabled = enabled, onClick = onReplace)
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        )
     }
+}
+
+@Composable
+private fun LabelChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(8.dp)
+    Text(
+        text, fontSize = 12.sp,
+        color = if (selected) Color.White else AppColors.ChipText,
+        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        modifier = Modifier.clip(shape).background(if (selected) AppColors.Navy else AppColors.ChipBg)
+            .border(1.dp, if (selected) AppColors.Navy else AppColors.ChipBorder, shape)
+            .clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 4.dp),
+    )
 }
 
 /** 묶음 카드: 왼쪽 고정 폭 묶음 이름 + 한 줄 버튼 */
