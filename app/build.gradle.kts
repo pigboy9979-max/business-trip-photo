@@ -27,6 +27,9 @@ android {
         versionCode = buildNo
         versionName = "0.1.$buildNo"
 
+        // 갤럭시(64비트)용 네이티브 라이브러리만 넣음
+        ndk { abiFilters += "arm64-v8a" }
+
         manifestPlaceholders["naverKeyId"] = key("NAVER_CLIENT_ID")
         buildConfigField("String", "NAVER_CLIENT_ID", "\"${key("NAVER_CLIENT_ID")}\"")
         buildConfigField("String", "NAVER_CLIENT_SECRET", "\"${key("NAVER_CLIENT_SECRET")}\"")
@@ -44,8 +47,11 @@ android {
 
     buildTypes {
         debug { signingConfig = signingConfigs.getByName("debug") }
+        // 정식 릴리스: 안 쓰는 코드·리소스를 빼서 용량을 줄임. 서명 키는 그대로(기존 앱 위에 업데이트 가능)
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -55,6 +61,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
+    packaging {
+        jniLibs { useLegacyPackaging = true }   // 네이티브 라이브러리를 압축해서 넣음 (내려받는 용량 줄임)
+    }
     buildFeatures {
         compose = true
         buildConfig = true
