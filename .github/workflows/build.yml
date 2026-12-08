@@ -2,7 +2,7 @@ name: APK 빌드
 
 on:
   push:
-    branches: [main, 'release-*']
+    branches: [main, 'release-*', 'claude/**']
   workflow_dispatch:
 
 permissions:

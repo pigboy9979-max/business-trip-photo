@@ -74,18 +74,39 @@ object PhotoFiles {
         }
     }
 
-    /** 휴대폰 갤러리 '출장사진/원본' 앨범에 사진 한 장 복사 */
-    fun saveOriginal(context: Context, file: File) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !file.exists()) return
-        try {
+    /** 휴대폰에 남기는 파일은 모두 '다운로드/출장사진' 아래 하위 폴더로 모음 */
+    const val ROOT = "출장사진"
+    const val SUB_ORIGINAL = "원본"        // 찍은 사진
+    const val SUB_REPORT = "보고서"        // JPG 보고서
+    const val SUB_WORK_ORDER = "작업지시서" // 한글 .hwpx
+    const val SUB_LEDGER = "작업대장"      // 엑셀 .xlsx
+
+    /** 화면 안내용 폴더 이름 (예: 다운로드/출장사진/원본) */
+    fun folderText(sub: String) = "다운로드/$ROOT/$sub"
+
+    /**
+     * 파일 한 개를 '다운로드/출장사진/하위폴더'에 복사.
+     * (사진 폴더(Pictures)에는 한글·엑셀 파일을 넣을 수 없어서, 모두 다운로드 폴더 아래로 모음.
+     *  사진은 이 폴더에 있어도 갤러리 앨범으로 보임)
+     */
+    fun saveToFolder(context: Context, file: File, sub: String, mime: String, displayName: String = file.name): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !file.exists()) return false
+        return try {
             val values = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "출장사진_" + file.name)
-                put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/출장사진/원본")
+                put(MediaStore.Downloads.DISPLAY_NAME, displayName)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/$ROOT/$sub")
             }
-            val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
+            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
             context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+            true
         } catch (e: Exception) {
+            false
         }
+    }
+
+    /** '다운로드/출장사진/원본' 에 사진 한 장 복사 */
+    fun saveOriginal(context: Context, file: File) {
+        saveToFolder(context, file, SUB_ORIGINAL, "image/jpeg", "출장사진_" + file.name)
     }
 }

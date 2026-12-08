@@ -93,6 +93,10 @@ object WorkOrder {
             .putString("lastNo", number).apply()
     }
 
+    /** 지난번 지시번호 (처음이면 빈칸) */
+    fun lastNumber(context: Context): String =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lastNo", null) ?: ""
+
     /** 지난번 지시번호 + 1 (처음이면 빈칸) */
     fun nextNumber(context: Context): String {
         val last = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("lastNo", null)
@@ -155,21 +159,71 @@ object WorkOrder {
         return bos.toByteArray()
     }
 
-    /** 휴대폰 '다운로드/출장사진' 폴더에도 저장 (밴드 글쓰기에서 직접 첨부할 때 찾기 쉽게) */
-    fun saveToDownloads(context: Context, file: File): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        return try {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, file.name)
-                put(MediaStore.Downloads.MIME_TYPE, MIME)
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/출장사진")
+    /** '다운로드/출장사진/작업지시서' 폴더에도 저장 (밴드 글쓰기에서 직접 첨부할 때 찾기 쉽게) */
+    fun saveToDownloads(context: Context, file: File): Boolean =
+        PhotoFiles.saveToFolder(context, file, PhotoFiles.SUB_WORK_ORDER, MIME)
+
+    const val XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+    /**
+     * 작업대장용 엑셀: 지시서 1건 = 파일 1개, 칸 모양 항상 같음 (회사 PC 엑셀 '폴더에서' 로 합치기).
+     * 사진은 알아볼 수 있는 작은 크기(긴 쪽 320픽셀)로 2장까지 넣음.
+     */
+    suspend fun createXlsx(context: Context, records: List<Record>, header: HwpxBuilder.Header): File =
+        withContext(Dispatchers.IO) {
+            val no = if (header.number.isBlank()) "" else "제${header.number}호"
+            val rows = records.mapIndexed { i, r ->
+                XlsxBuilder.Row(
+                    date = header.date, number = no, title = header.title, contractor = header.contractor,
+                    seq = i + 1,
+                    jibun = HwpxBuilder.jibun(r.address).ifBlank { "위치 미상" },
+                    address = r.address,
+                    work = r.note,
+                    memo = r.detail,
+                    length = HwpxBuilder.lengthFrom((r.nearMeasures + r.farMeasures).map { it.label }),
+                    photos = r.slots.mapNotNull { it.second }.take(2).mapNotNull { thumb(it) },
+                    photoNames = r.slots.mapNotNull { (label, path) -> path?.let { "$label: ${File(it).name}" } }
+                        .plus(r.extraPaths.map { "추가: ${File(it).name}" }).joinToString(", "),
+                )
             }
-            val uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
-            context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-            true
-        } catch (e: Exception) {
-            false
+            val dir = File(context.cacheDir, "reports").apply { mkdirs() }
+            val f = File(dir, xlsxName(header))
+            f.outputStream().use { XlsxBuilder.build(it, rows) }
+            f
         }
+
+    /** 작은 사진 (긴 쪽 320픽셀, 장당 약 20KB) */
+    private fun thumb(path: String): XlsxBuilder.Photo? {
+        val src = loadBitmap(path, 640) ?: return null
+        val s = 320f / maxOf(src.width, src.height)
+        val bmp = if (s < 1f) Bitmap.createScaledBitmap(src, (src.width * s).toInt().coerceAtLeast(1),
+            (src.height * s).toInt().coerceAtLeast(1), true) else src
+        val bos = ByteArrayOutputStream()
+        bmp.compress(Bitmap.CompressFormat.JPEG, 70, bos)
+        val p = XlsxBuilder.Photo(bos.toByteArray(), bmp.width, bmp.height)
+        if (bmp !== src) bmp.recycle()
+        src.recycle()
+        return p
+    }
+
+    /** 엑셀 파일 이름: 작업기록_날짜_제N호_시공사.xlsx */
+    fun xlsxName(h: HwpxBuilder.Header): String {
+        fun clean(s: String) = s.replace(Regex("""[\\/:*?"<>|\n\r\t]"""), " ").replace(Regex("\\s+"), " ").trim()
+        val parts = listOf(
+            "작업기록", h.date, if (h.number.isBlank()) "" else "제${h.number}호", clean(h.contractor),
+        ).filter { it.isNotBlank() }
+        return parts.joinToString("_").take(150) + ".xlsx"
+    }
+
+    fun shareXlsx(context: Context, file: File) {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = XLSX_MIME
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, file.nameWithoutExtension)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "작업대장 엑셀 보내기"))
     }
 
     /** 파일 이름: 공사명_작업지시서_제N호_날짜_시공사.hwpx (파일 이름에 못 쓰는 글자는 뺌) */
@@ -219,6 +273,7 @@ fun ShareMenuButton(records: List<Record>, withLabel: Boolean) {
     var menu by remember { mutableStateOf(false) }
     var making by remember { mutableStateOf(false) }
     var workOrder by remember { mutableStateOf(false) }
+    var excel by remember { mutableStateOf(false) }
     val enabled = records.isNotEmpty() && !making
 
     Box {
@@ -241,6 +296,10 @@ fun ShareMenuButton(records: List<Record>, withLabel: Boolean) {
                 onClick = { menu = false; workOrder = true },
             )
             DropdownMenuItem(
+                text = { Text("작업대장(엑셀)로 공유") },
+                onClick = { menu = false; excel = true },
+            )
+            DropdownMenuItem(
                 text = { Text("이미지(JPG)로 공유") },
                 onClick = {
                     menu = false
@@ -249,7 +308,7 @@ fun ShareMenuButton(records: List<Record>, withLabel: Boolean) {
                         try {
                             val files = Report.create(context, records)
                             if (Report.saveToGallery(context, files))
-                                Toast.makeText(context, "갤러리 '출장사진' 폴더에 ${files.size}장 저장됨", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, "'${PhotoFiles.folderText(PhotoFiles.SUB_REPORT)}' 폴더에 ${files.size}장 저장됨", Toast.LENGTH_SHORT).show()
                             Report.share(context, files)
                         } catch (e: Exception) {
                             Toast.makeText(context, "이미지 생성 실패: ${e.message}", Toast.LENGTH_LONG).show()
@@ -262,6 +321,30 @@ fun ShareMenuButton(records: List<Record>, withLabel: Boolean) {
         }
     }
 
+    if (excel) {
+        WorkOrderDialog(
+            records = records,
+            forExcel = true,
+            onDismiss = { excel = false },
+            onMake = { header, chosen ->
+                excel = false
+                making = true
+                scope.launch {
+                    try {
+                        val f = WorkOrder.createXlsx(context, chosen, header)
+                        if (PhotoFiles.saveToFolder(context, f, PhotoFiles.SUB_LEDGER, WorkOrder.XLSX_MIME))
+                            Toast.makeText(context, "'${PhotoFiles.folderText(PhotoFiles.SUB_LEDGER)}' 폴더에도 저장됨", Toast.LENGTH_SHORT).show()
+                        WorkOrder.shareXlsx(context, f)
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "엑셀 만들기 실패: ${e.message}", Toast.LENGTH_LONG).show()
+                    } finally {
+                        making = false
+                    }
+                }
+            },
+        )
+    }
+
     if (workOrder) {
         WorkOrderDialog(
             records = records,
@@ -272,8 +355,18 @@ fun ShareMenuButton(records: List<Record>, withLabel: Boolean) {
                 scope.launch {
                     try {
                         val f = WorkOrder.create(context, chosen, header)
-                        if (WorkOrder.saveToDownloads(context, f))
-                            Toast.makeText(context, "'다운로드/출장사진' 폴더에도 저장됨", Toast.LENGTH_SHORT).show()
+                        val saved = WorkOrder.saveToDownloads(context, f)
+                        // 작업대장 엑셀도 함께 만들어 '작업대장' 폴더에 남김 (실패해도 지시서 공유는 계속)
+                        val xlsxSaved = try {
+                            PhotoFiles.saveToFolder(context, WorkOrder.createXlsx(context, chosen, header),
+                                PhotoFiles.SUB_LEDGER, WorkOrder.XLSX_MIME)
+                        } catch (e: Exception) { false }
+                        if (saved) Toast.makeText(
+                            context,
+                            "'${PhotoFiles.folderText(PhotoFiles.SUB_WORK_ORDER)}' 폴더에 저장됨" +
+                                if (xlsxSaved) "\n작업대장 엑셀은 '${PhotoFiles.folderText(PhotoFiles.SUB_LEDGER)}'" else "",
+                            Toast.LENGTH_LONG,
+                        ).show()
                         WorkOrder.share(context, f, "${header.title} 작업지시서", WorkOrder.postText(header, chosen))
                     } catch (e: Exception) {
                         Toast.makeText(context, "작업지시서 만들기 실패: ${e.message}", Toast.LENGTH_LONG).show()
@@ -288,14 +381,19 @@ fun ShareMenuButton(records: List<Record>, withLabel: Boolean) {
 
 /** 공유할 때 입력: 지시번호·작업기간 (+ 처음 한 번: 공사명·계약상대자·지시자·담당자) */
 @Composable
-fun WorkOrderDialog(records: List<Record>, onDismiss: () -> Unit, onMake: (HwpxBuilder.Header, List<Record>) -> Unit) {
+fun WorkOrderDialog(
+    records: List<Record>,
+    onDismiss: () -> Unit,
+    onMake: (HwpxBuilder.Header, List<Record>) -> Unit,
+    forExcel: Boolean = false,      // 엑셀만 따로 보낼 때: 지시번호는 지난번 번호 그대로
+) {
     val context = LocalContext.current
     val saved = remember { WorkOrder.loadSettings(context) }
     val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(java.util.Date()) }
     val until = remember {
         SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, 14) }.time)
     }
-    var number by remember { mutableStateOf(WorkOrder.nextNumber(context)) }
+    var number by remember { mutableStateOf(if (forExcel) WorkOrder.lastNumber(context) else WorkOrder.nextNumber(context)) }
     var period by remember { mutableStateOf("$today ~ $until") }
     var title by remember { mutableStateOf(saved.title) }
     var contractor by remember { mutableStateOf(saved.contractor) }
@@ -308,7 +406,7 @@ fun WorkOrderDialog(records: List<Record>, onDismiss: () -> Unit, onMake: (HwpxB
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("작업지시서 만들기 (${chosen.size}건)") },
+        title = { Text((if (forExcel) "작업대장 엑셀 만들기" else "작업지시서 만들기") + " (${chosen.size}건)") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -370,7 +468,11 @@ fun WorkOrderDialog(records: List<Record>, onDismiss: () -> Unit, onMake: (HwpxB
                         label = { Text("담당자 (예: 시설 6급 홍길동)") },
                     )
                 }
-                Text("만든 파일은 공유 창에서 '밴드'를 고르면 글에 첨부됩니다.", fontSize = 12.sp, color = Color.Gray)
+                Text(
+                    if (forExcel) "지시서와 같은 지시번호로 만들면 대장에서 함께 찾기 쉬워요."
+                    else "만든 파일은 공유 창에서 '밴드'를 고르면 글에 첨부됩니다. 작업대장 엑셀도 함께 저장됩니다.",
+                    fontSize = 12.sp, color = Color.Gray,
+                )
             }
         },
         confirmButton = {
@@ -378,7 +480,7 @@ fun WorkOrderDialog(records: List<Record>, onDismiss: () -> Unit, onMake: (HwpxB
                 val s = WorkOrder.Settings(title.trim(), contractor.trim(), issuer.trim(), manager.trim())
                 WorkOrder.saveSettings(context, s, number)
                 onMake(HwpxBuilder.Header(s.title, number, today, period.trim(), s.contractor, s.issuer, s.manager), chosen)
-            }) { Text("만들어서 공유") }
+            }) { Text(if (forExcel) "엑셀 만들어서 공유" else "만들어서 공유") }
         },
         dismissButton = { TextButton(onDismiss) { Text("취소") } },
     )

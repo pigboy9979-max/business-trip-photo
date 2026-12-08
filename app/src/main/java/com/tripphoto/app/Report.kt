@@ -81,25 +81,9 @@ object Report {
         files
     }
 
-    /** 갤러리 '출장사진' 폴더에도 저장 */
-    fun saveToGallery(context: Context, files: List<File>): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        return try {
-            files.forEach { file ->
-                val values = ContentValues().apply {
-                    put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
-                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/출장사진")
-                }
-                val uri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: return false
-                context.contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-            }
-            true
-        } catch (e: Exception) {
-            false
-        }
-    }
+    /** '다운로드/출장사진/보고서' 폴더에도 저장 */
+    fun saveToGallery(context: Context, files: List<File>): Boolean =
+        files.isNotEmpty() && files.all { PhotoFiles.saveToFolder(context, it, PhotoFiles.SUB_REPORT, "image/jpeg") }
 
     /** 카카오톡·메일·Quick Share 등으로 여러 장을 한 번에 보내기 */
     fun share(context: Context, files: List<File>) {
