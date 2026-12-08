@@ -40,9 +40,18 @@ object HwpxBuilder {
         val extras: List<ByteArray> = emptyList(),
     )
 
-    private const val MIN_ROWS = 7
+    /** 빈 줄 포함 최소 줄 수 (1쪽 아래가 2쪽으로 밀리지 않게 여유를 둠) */
+    private const val MIN_ROWS = 5
     private const val ROW_H = 2747
-    private const val BASE_TBL_H = 25269
+    /** 양식 표 높이(7줄 기준)에서 줄 7개를 뺀 머리 부분 높이 */
+    private const val HEAD_TBL_H = 25269 - 7 * ROW_H
+
+    /** 줄이 많으면 줄 높이를 낮춰 1쪽 안에 들어가게 (12줄까지) */
+    private fun rowHeight(rows: Int) = when {
+        rows <= 8 -> ROW_H
+        rows <= 10 -> 2300
+        else -> 2100
+    }
 
     fun build(template: InputStream, out: OutputStream, header: Header, items: List<Item>) {
         val files = linkedMapOf<String, ByteArray>()
@@ -53,7 +62,8 @@ object HwpxBuilder {
             }
         }
         fun text(name: String) = String(files.remove(name) ?: error("양식에 $name 없음"), Charsets.UTF_8)
-        val rowTpl = text("tpl/row.xml")
+        // 줄 높이를 바꿀 수 있게 (양식의 줄 높이 2747 → 자리표시)
+        val rowTpl = text("tpl/row.xml").replace("height=\"$ROW_H\"", "height=\"{{RH}}\"")
         val blockTpl = text("tpl/block.xml")
         val extraTpl = text("tpl/extra.xml")
         val picTpl = text("tpl/pic.xml")
@@ -74,13 +84,14 @@ object HwpxBuilder {
 
         // 작업지시 내역 표: 최소 7줄, 연번은 1부터 차례대로
         val rowCount = maxOf(MIN_ROWS, items.size)
+        val rh = rowHeight(rowCount)
         val rows = StringBuilder()
         for (i in 0 until rowCount) {
             val item = items.getOrNull(i)
             rows.append(
                 fill(
-                    rowTpl, setOf("R"),
-                    "R" to "${i + 2}", "N" to "${i + 1}",
+                    rowTpl, setOf("R", "RH"),
+                    "R" to "${i + 2}", "RH" to "$rh", "N" to "${i + 1}",
                     "LOC" to (item?.loc ?: ""), "WORK" to (item?.work ?: ""), "LEN" to (item?.length ?: ""),
                 )
             )
@@ -113,12 +124,12 @@ object HwpxBuilder {
         }
 
         val section = fill(
-            text("Contents/section0.xml"),
+            removeBlankAfterTable(text("Contents/section0.xml")),
             setOf("ROWS", "ROWCNT", "TBLH", "BLOCKS"),
             "TITLE" to header.title, "NO" to header.number, "DATE" to header.date, "PERIOD" to header.period,
             "CONTRACTOR" to header.contractor, "ISSUER" to header.issuer, "MANAGER" to header.manager,
             "ROWS" to rows.toString(), "ROWCNT" to "${rowCount + 2}",
-            "TBLH" to "${BASE_TBL_H + (rowCount - MIN_ROWS) * ROW_H}",
+            "TBLH" to "${HEAD_TBL_H + rowCount * rh}",
             "BLOCKS" to blocks.toString(),
         )
         val manifest = fill(
@@ -143,6 +154,24 @@ object HwpxBuilder {
                 zout.putNextEntry(ZipEntry(name)); zout.write(data); zout.closeEntry()
             }
         }
+    }
+
+    /** 표 바로 아래 빈 줄 하나를 없애 1쪽 아래쪽에 여유를 둠 */
+    private fun removeBlankAfterTable(s: String): String {
+        val rows = s.indexOf("{{ROWS}}")
+        if (rows < 0) return s
+        val tblEnd = s.indexOf("</hp:tbl>", rows)
+        if (tblEnd < 0) return s
+        val paraEnd = s.indexOf("</hp:p>", tblEnd)
+        if (paraEnd < 0) return s
+        val start = paraEnd + "</hp:p>".length
+        if (!s.startsWith("<hp:p ", start)) return s
+        val end = s.indexOf("</hp:p>", start)
+        if (end < 0) return s
+        val para = s.substring(start, end + "</hp:p>".length)
+        // 글자가 없는 빈 문단일 때만 지움
+        if (para.contains("<hp:t>") || para.contains("<hp:tbl") || para.contains("<hp:pic")) return s
+        return s.substring(0, start) + s.substring(end + "</hp:p>".length)
     }
 
     /** {{KEY}} 를 값으로 바꿈. raw 에 없는 값은 XML 특수문자를 바꿔 넣음 */

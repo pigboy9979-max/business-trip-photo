@@ -1,5 +1,10 @@
 package com.tripphoto.app
 
+import android.view.OrientationEventListener
+import android.view.Surface
+import androidx.compose.runtime.DisposableEffect
+import kotlinx.coroutines.Dispatchers
+
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.location.Location
@@ -101,6 +106,23 @@ fun CameraScreen(
     var pendingNear by remember { mutableStateOf<Shot?>(null) }   // 원경 수동 촬영 대기
     var shot by remember { mutableStateOf<Shot?>(null) }          // 메모 입력 대기
 
+    // 화면은 세로 고정이라, 폰을 눕혀 찍은 사진도 바로 보이도록 실제 폰 방향을 카메라에 알려 줌
+    DisposableEffect(Unit) {
+        val listener = object : OrientationEventListener(context) {
+            override fun onOrientationChanged(o: Int) {
+                if (o == OrientationEventListener.ORIENTATION_UNKNOWN) return
+                imageCapture.targetRotation = when (o) {
+                    in 45 until 135 -> Surface.ROTATION_270
+                    in 135 until 225 -> Surface.ROTATION_180
+                    in 225 until 315 -> Surface.ROTATION_90
+                    else -> Surface.ROTATION_0
+                }
+            }
+        }
+        if (listener.canDetectOrientation()) listener.enable()
+        onDispose { listener.disable() }
+    }
+
     LaunchedEffect(Unit) {
         val p = ProcessCameraProvider.getInstance(context).await(context)
         preview.surfaceProvider = previewView.surfaceProvider
@@ -178,6 +200,13 @@ fun CameraScreen(
                     farMarked = m.farMarked,
                 )
                 repo.upsert(r)
+                // 휴대폰 갤러리에도 원본 사진(근경·원경)을 남김
+                scope.launch(Dispatchers.IO) {
+                    PhotoFiles.shrink(current.near)               // 1MB 이하로
+                    current.far?.let { PhotoFiles.shrink(it) }
+                    PhotoFiles.saveOriginal(context, current.near)
+                    current.far?.let { PhotoFiles.saveOriginal(context, it) }
+                }
                 shot = null
                 if (!keepShooting) onOpenRecord(r.id)
             },

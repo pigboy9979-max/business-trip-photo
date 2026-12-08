@@ -195,7 +195,13 @@ private fun DetailBody(record: Record, repo: RecordRepository, onPhoto: (String)
         val f = pendingShot
         pendingShot = null
         if (f != null) {
-            if (ok && f.length() > 0) addExtras(listOf(f.path)) else f.delete()
+            if (ok && f.length() > 0) {
+                addExtras(listOf(f.path))
+                scope.launch(Dispatchers.IO) {
+                    PhotoFiles.shrink(f)                      // 1MB 이하로
+                    PhotoFiles.saveOriginal(context, f)       // 갤러리에도 남김
+                }
+            } else f.delete()
         }
     }
     val pickPhotos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { uris: List<Uri> ->
@@ -206,7 +212,7 @@ private fun DetailBody(record: Record, repo: RecordRepository, onPhoto: (String)
                     try {
                         val f = File(repo.photoDir, "extra_${System.currentTimeMillis()}_$i.jpg")
                         context.contentResolver.openInputStream(uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
-                        if (f.length() > 0) f.path else { f.delete(); null }
+                        if (f.length() > 0) { PhotoFiles.shrink(f); f.path } else { f.delete(); null }
                     } catch (e: Exception) {
                         null
                     }

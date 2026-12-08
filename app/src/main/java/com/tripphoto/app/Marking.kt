@@ -169,7 +169,7 @@ suspend fun renderMarked(srcPath: String, arrows: List<Arrow>, measures: List<Me
         val src = loadBitmap(srcPath, 2400) ?: return@withContext null
         val bmp = if (src.isMutable) src else src.copy(Bitmap.Config.ARGB_8888, true).also { src.recycle() }
         drawMarks(ACanvas(bmp), 0f, 0f, bmp.width.toFloat(), bmp.height.toFloat(), arrows, measures)
-        out.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+        out.writeBytes(PhotoFiles.jpegUnder(bmp))
         bmp.recycle()
         out
     }

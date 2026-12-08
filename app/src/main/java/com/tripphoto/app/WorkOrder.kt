@@ -28,6 +28,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -220,14 +222,14 @@ fun ShareMenuButton(records: List<Record>, withLabel: Boolean) {
 
     if (workOrder) {
         WorkOrderDialog(
-            count = records.size,
+            records = records,
             onDismiss = { workOrder = false },
-            onMake = { header ->
+            onMake = { header, chosen ->
                 workOrder = false
                 making = true
                 scope.launch {
                     try {
-                        val f = WorkOrder.create(context, records, header)
+                        val f = WorkOrder.create(context, chosen, header)
                         if (WorkOrder.saveToDownloads(context, f))
                             Toast.makeText(context, "'다운로드/출장사진' 폴더에도 저장됨", Toast.LENGTH_SHORT).show()
                         WorkOrder.share(context, f)
@@ -244,7 +246,7 @@ fun ShareMenuButton(records: List<Record>, withLabel: Boolean) {
 
 /** 공유할 때 입력: 지시번호·작업기간 (+ 처음 한 번: 공사명·계약상대자·지시자·담당자) */
 @Composable
-fun WorkOrderDialog(count: Int, onDismiss: () -> Unit, onMake: (HwpxBuilder.Header) -> Unit) {
+fun WorkOrderDialog(records: List<Record>, onDismiss: () -> Unit, onMake: (HwpxBuilder.Header, List<Record>) -> Unit) {
     val context = LocalContext.current
     val saved = remember { WorkOrder.loadSettings(context) }
     val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(java.util.Date()) }
@@ -258,10 +260,13 @@ fun WorkOrderDialog(count: Int, onDismiss: () -> Unit, onMake: (HwpxBuilder.Head
     var issuer by remember { mutableStateOf(saved.issuer) }
     var manager by remember { mutableStateOf(saved.manager) }
     var showBasic by remember { mutableStateOf(saved.manager.isBlank()) }
+    // 시공사별로 나눠 지시할 수 있게: 이번 지시서에 넣을 기록만 고름 (처음엔 모두 선택)
+    val chosenIds = remember { mutableStateListOf<String>().apply { addAll(records.map { it.id }) } }
+    val chosen = records.filter { it.id in chosenIds }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("작업지시서 만들기 (${count}건)") },
+        title = { Text("작업지시서 만들기 (${chosen.size}건)") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -274,6 +279,41 @@ fun WorkOrderDialog(count: Int, onDismiss: () -> Unit, onMake: (HwpxBuilder.Head
                     Text("호", fontSize = 15.sp)
                 }
                 OutlinedTextField(period, { period = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("작업기간") })
+                OutlinedTextField(
+                    contractor, { contractor = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text("계약상대자 (시공사)") },
+                )
+                if (records.size > 1) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("넣을 기록 고르기", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AppColors.Navy,
+                            modifier = Modifier.weight(1f))
+                        Text(
+                            if (chosen.size == records.size) "모두 해제" else "모두 선택",
+                            fontSize = 13.sp, color = AppColors.Accent,
+                            modifier = Modifier.clickable {
+                                if (chosen.size == records.size) chosenIds.clear()
+                                else { chosenIds.clear(); chosenIds.addAll(records.map { it.id }) }
+                            }.padding(4.dp),
+                        )
+                    }
+                    records.forEachIndexed { i, r ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                if (r.id in chosenIds) chosenIds.remove(r.id) else chosenIds.add(r.id)
+                            },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(r.id in chosenIds, { on -> if (on) chosenIds.add(r.id) else chosenIds.remove(r.id) })
+                            PhotoImage(r.nearShown, Modifier.size(40.dp).frame(), maxDim = 160)
+                            Spacer(Modifier.width(8.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("${i + 1}. " + r.note.ifBlank { "(내용 없음)" }, fontSize = 13.sp, maxLines = 1)
+                                Text(HwpxBuilder.jibun(r.address).ifBlank { "위치 미상" }, fontSize = 12.sp,
+                                    color = AppColors.SubText, maxLines = 1)
+                            }
+                        }
+                    }
+                }
                 Text("지시일자: $today (오늘)", fontSize = 13.sp, color = AppColors.SubText)
                 Text(
                     if (showBasic) "▲ 기본 정보 (한 번 저장하면 다음부터 자동)" else "▼ 기본 정보 바꾸기",
@@ -282,7 +322,6 @@ fun WorkOrderDialog(count: Int, onDismiss: () -> Unit, onMake: (HwpxBuilder.Head
                 )
                 if (showBasic) {
                     OutlinedTextField(title, { title = it }, Modifier.fillMaxWidth(), label = { Text("공사명") })
-                    OutlinedTextField(contractor, { contractor = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("계약상대자") })
                     OutlinedTextField(issuer, { issuer = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("지시자") })
                     OutlinedTextField(
                         manager, { manager = it }, Modifier.fillMaxWidth(), singleLine = true,
@@ -293,10 +332,10 @@ fun WorkOrderDialog(count: Int, onDismiss: () -> Unit, onMake: (HwpxBuilder.Head
             }
         },
         confirmButton = {
-            TextButton({
+            TextButton(enabled = chosen.isNotEmpty(), onClick = {
                 val s = WorkOrder.Settings(title.trim(), contractor.trim(), issuer.trim(), manager.trim())
                 WorkOrder.saveSettings(context, s, number)
-                onMake(HwpxBuilder.Header(s.title, number, today, period.trim(), s.contractor, s.issuer, s.manager))
+                onMake(HwpxBuilder.Header(s.title, number, today, period.trim(), s.contractor, s.issuer, s.manager), chosen)
             }) { Text("만들어서 공유") }
         },
         dismissButton = { TextButton(onDismiss) { Text("취소") } },

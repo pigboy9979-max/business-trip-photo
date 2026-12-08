@@ -116,6 +116,7 @@ fun GalleryImport(
 private suspend fun importPhotos(context: Context, repo: RecordRepository, uris: List<Uri>): Imported =
     withContext(Dispatchers.IO) {
         val files = uris.mapIndexed { i, uri -> copyOriginal(context, uri, repo.newPhotoFile(if (i == 0) "near" else "far_$i")) }
+        files.forEach { PhotoFiles.shrink(it) }   // 1MB 이하로
         var lat: Double? = null; var lng: Double? = null; var time: Long? = null
         for (f in files) {
             try {
